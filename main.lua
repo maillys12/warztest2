@@ -8,7 +8,7 @@ local LP=assert(Players.LocalPlayer,"ต้องเรียกจากฝั�
 local env=(getgenv and getgenv()) or _G
 if env.UniversalHub and env.UniversalHub.Destroy then env.UniversalHub.Destroy() end
 if env.WarZTest and env.WarZTest.Destroy then env.WarZTest.Destroy() end
-local VERSION="3.1.0"
+local VERSION="3.1.1"
 local registry=env.UniversalHubRegistry or {Places={},Universes={}}
 local extension=(registry.Places or {})[game.PlaceId] or (registry.Universes or {})[game.GameId]
 local config={speed=32,jump=85,flySpeed=45,espDistance=1000,teamCheck=true,
@@ -111,7 +111,6 @@ local function button(value,parent,size,pos)
 end
 -- Distinct vector pictograms: no repeated generic icon or external image dependency.
 local shapes={
-    ghost={{{.18,.9,.18,.35,.28,.14,.5,.08,.72,.14,.82,.35,.82,.9,.65,.78,.5,.9,.35,.78,.18,.9},{.35,.35,.35,.46},{.65,.35,.65,.46}}},
     run={{{.4,.1,.52,.18},{.48,.28,.35,.52,.62,.55,.75,.82},{.35,.52,.18,.84},{.44,.3,.7,.38},{.37,.35,.15,.42}}},
     gauge={{{.12,.75,.18,.36,.5,.15,.82,.36,.88,.75},{.5,.68,.73,.36},{.25,.82,.75,.82}}},
     wing={{{.48,.8,.42,.4,.08,.16,.16,.55,.48,.8,.58,.4,.92,.16,.84,.55,.48,.8}}},
@@ -222,11 +221,6 @@ local function paint(b,on)
 end
 local function set(name,value)
     local f=assert(features[name],"ไม่มีฟีเจอร์")
-    if value and state.invisible and
-        (name=="speed" or name=="fly" or name=="jump" or name=="infiniteJump" or name=="noclip" or name=="hover" or name=="airwalk" or name=="tapTeleport") then
-        notify("ปิดล่องหนก่อนใช้ระบบเคลื่อนที่อื่น")
-        return false
-    end
     if state[name]==value then return true end
     local before=state[name]
     state[name]=value
@@ -439,148 +433,7 @@ local function restoreCharacter()
     end
 end
 track(LP.CharacterRemoving:Connect(restoreCharacter))
--- Experimental clone-based invisibility. The real avatar is parked away;
--- this is not replicated transparency and does not promise server interaction.
-local invisibleData
-local switchingCharacter=false
-local function stopInvisible(returnToReal)
-    local data=invisibleData
-    if not data then return end
-    invisibleData=nil
-    for _,c in ipairs(data.connections) do c:Disconnect() end
-    switchingCharacter=true
-    local errors={}
-    local function attempt(fn)
-        local ok,err=pcall(fn)
-        if not ok then table.insert(errors,tostring(err)) end
-    end
-    local returning=returnToReal and LP.Character==data.clone and data.real.Parent~=nil
-    if returning then
-        attempt(function()
-            local destination=data.startPivot
-            if data.clone.Parent and data.cloneHum.Health>0 then destination=data.clone:GetPivot() end
-            data.real:PivotTo(destination)
-        end)
-        attempt(function() LP.Character=data.real end)
-    elseif data.real.Parent then
-        -- The game supplied another character: restore the parked avatar without
-        -- replacing the new server-provided character.
-        attempt(function() data.real:PivotTo(data.startPivot) end)
-    end
-    attempt(function()
-        if data.realRoot.Parent then
-            data.realRoot.Anchored=data.anchored
-            data.realRoot.AssemblyLinearVelocity=Vector3.new()
-            data.realRoot.AssemblyAngularVelocity=Vector3.new()
-        end
-        data.real.Archivable=data.archivable
-    end)
-    attempt(function()
-        local camera=workspace.CurrentCamera
-        if camera then
-            if returning then camera.CameraSubject=data.realHum camera.CameraType=data.cameraType
-            elseif LP.Character and LP.Character~=data.clone then
-                camera.CameraSubject=LP.Character:FindFirstChildOfClass("Humanoid")
-            elseif data.cameraSubject and data.cameraSubject.Parent then
-                camera.CameraSubject=data.cameraSubject
-            end
-        end
-    end)
-    attempt(function() data.clone:Destroy() end)
-    switchingCharacter=false
-    if #errors>0 then notify("คืนร่างไม่ครบ: "..table.concat(errors," | ")) end
-end
-local function abortInvisible(reason)
-    stopInvisible(false)
-    state.invisible=false
-    if features.invisible then paint(features.invisible.button,false) end
-    notify(reason)
-end
-local function beginInvisible()
-    local real,hum,root=character()
-    assert(real and real.Parent,"ตัวละครยังไม่พร้อม")
-    local camera=assert(workspace.CurrentCamera,"ยังไม่พบกล้อง")
-    for _,id in ipairs({"speed","fly","jump","infiniteJump","noclip","hover","airwalk","tapTeleport"}) do
-        if state[id] then assert(set(id,false),"พักระบบเคลื่อนที่ไม่สำเร็จ") end
-    end
-    local originalArchivable=real.Archivable
-    real.Archivable=true
-    local cloneOK,clone=pcall(real.Clone,real)
-    real.Archivable=originalArchivable
-    assert(cloneOK and clone,"สร้างร่างจำลองไม่ได้")
-    local cloneHum=clone:FindFirstChildOfClass("Humanoid")
-    local cloneRoot=clone:FindFirstChild("HumanoidRootPart")
-    if not cloneHum or not cloneRoot then clone:Destroy() error("ร่างจำลองไม่มี Humanoid หรือรากตัวละคร") end
-    local data={real=real,realHum=hum,realRoot=root,clone=clone,cloneHum=cloneHum,
-        anchored=root.Anchored,archivable=originalArchivable,startPivot=real:GetPivot(),
-        cameraType=camera.CameraType,cameraSubject=camera.CameraSubject,connections={}}
-    invisibleData=data
-    local ok,err=pcall(function()
-        clone.Name="UniversalGhostClone"
-        -- Do not duplicate inventory or run arbitrary game scripts in the clone.
-        for _,item in ipairs(clone:GetDescendants()) do
-            if item:IsA("Tool") or item:IsA("Script") or item:IsA("ModuleScript") then item:Destroy()
-            elseif item:IsA("LocalScript") then
-                if item.Name=="Animate" then item.Disabled=false else item:Destroy() end
-            elseif item:IsA("BasePart") then
-                item.Anchored=false
-                if item.Name~="HumanoidRootPart" then item.LocalTransparencyModifier=.45 end
-            end
-        end
-        clone.Parent=workspace
-        clone:PivotTo(data.startPivot)
-        hum:UnequipTools()
-        local parking=Vector3.new(root.Position.X,root.Position.Y+5000,root.Position.Z)
-        data.parking=CFrame.new(parking)
-        root.Anchored=true
-        root.CFrame=data.parking
-        switchingCharacter=true
-        LP.Character=clone
-        camera.CameraSubject=cloneHum
-        switchingCharacter=false
-        table.insert(data.connections,Run.Heartbeat:Connect(function()
-            if invisibleData~=data then return end
-            local tickOK,tickError=pcall(function()
-                if not data.real.Parent or not data.realRoot.Parent or not clone.Parent or
-                    hum.Health<=0 or cloneHum.Health<=0 then
-                    set("invisible",false)
-                    notify("ล่องหนหยุดทำงาน: ร่างตายหรือถูกนำออก")
-                    return
-                end
-                if LP.Character~=clone then abortInvisible("ล่องหนหยุดทำงาน: เกมเปลี่ยนตัวละคร") return end
-                root.CFrame=data.parking
-            end)
-            if not tickOK then
-                set("invisible",false)
-                notify("ล่องหนหยุดทำงาน: "..tostring(tickError))
-            end
-        end))
-    end)
-    if not ok then
-        switchingCharacter=false
-        -- Before a successful character swap, still restore the parked original.
-        if LP.Character==real then pcall(function() real:PivotTo(data.startPivot) end) end
-        stopInvisible(true)
-        error(err)
-    end
-    notify("เปิดร่างจำลองแล้ว • ยังไม่ยืนยันว่าผู้เล่นอื่นมองไม่เห็น")
-end
-toggle("visual","invisible","ล่องหนแบบร่างจำลอง","ทดลอง: ย้ายตัวจริงออกจากฉาก อาจโต้ตอบกับเกมไม่ได้","ghost",function(on)
-    if on then beginInvisible() else stopInvisible(true) end
-end)
-track(LP.CharacterRemoving:Connect(function(removing)
-    if invisibleData and not switchingCharacter and removing==invisibleData.clone then
-        abortInvisible("ล่องหนหยุดทำงาน: เกมนำร่างจำลองออก")
-    end
-end))
-track(LP.CharacterAdded:Connect(function(added)
-    if invisibleData and not switchingCharacter and added~=invisibleData.clone then
-        abortInvisible("คืนโหมดปกติแล้ว: เกมสร้างตัวละครใหม่")
-    end
-end))
-table.insert(cleanups,function() stopInvisible(true) end)
 local function teleportTo(cf)
-    assert(not state.invisible,"ปิดล่องหนก่อนย้ายตำแหน่งหรือบันทึกจุดหมาย")
     local char,_,root=character()
     assert(root,"ตัวละครยังไม่พร้อม")
     root.AssemblyLinearVelocity=Vector3.new()
@@ -620,7 +473,6 @@ end
 track(Input.InputBegan:Connect(worldTap))
 number("position","slot","ช่องจุดหมาย","เลือกช่อง 1 ถึง 5 แยกตามแมพ","pin",1)
 action("position","บันทึกจุดหมาย","เก็บตำแหน่งปัจจุบันในช่องที่เลือก","savePin","บันทึก",function()
-    assert(not state.invisible,"ปิดล่องหนก่อนบันทึกจุดหมาย")
     local _,_,root=character() assert(root,"ตัวละครยังไม่พร้อม")
     config.waypoints[tostring(config.slot)]={root.CFrame:GetComponents()}
     saveSettings()
@@ -754,7 +606,7 @@ action("settings","ข้อมูลสคริปต์และแมพ","�
     logText.Text="ยูนิเวอร์แซล ฮับ รุ่น "..VERSION.."\nแมพ: "..game.PlaceId.."\nจักรวาล: "..game.GameId..
         "\nโมดูล: "..(extension and tostring(extension.Name or "เฉพาะแมพ") or "ฐานทั่วไป")..
         "\nบันทึกไฟล์: "..(folderCap and "พร้อมใช้" or "หน่วยความจำชั่วคราว")..
-        "\nอัปเดต: เพิ่มล่องหนแบบร่างจำลองสำหรับทดลอง"
+        "\nอัปเดต: ถอดระบบล่องหนแบบร่างจำลองออกแล้ว"
     overlay.Visible=true
 end)
 local api={}
@@ -776,7 +628,6 @@ track(close.Activated:Connect(api.Destroy))
 local lastESP,lastFloat=0,0
 local movementErrorAt=-100
 local function movement()
-    if state.invisible then return end
     local char,hum,root=character()
     if not char then clearFlight() clearFloor() return end
     if state.speed or state.jump or state.fly or state.hover then remember(hum) end
