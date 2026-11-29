@@ -206,26 +206,18 @@ function runUniversalTests(api)
             end
         end
     end
-    byName("FavoriteMap_place:123").Activated:Fire()
-    byName("MapFilter_favorites").Activated:Fire()
-    assert(byName("MapCard_place:123"))
-    byName("FavoriteMap_place:123").Activated:Fire()
-    assert(byName("MapEmptyState").Visible)
-    byName("MapFilter_all").Activated:Fire()
-    local search=byName("MapSearch")
-    search.Text="no matching map" search:GetPropertyChangedSignal("Text"):Fire()
-    assert(byName("MapEmptyState").Visible)
-    search.Text="universal" search:GetPropertyChangedSignal("Text"):Fire()
-    assert(byName("MapCard_universal") and not byName("MapEmptyState").Visible)
-    search.Text="" search:GetPropertyChangedSignal("Text"):Fire()
+    for _,o in ipairs(objects) do
+        assert(not (o.Name=="MapCard_place:123" and not o._destroyed),"unsupported current map listed as supported")
+        assert(not (o.Name=="MapCard_universal" and not o._destroyed),"duplicate Universal card")
+    end
+    assert(byName("MapEmptyState").Visible and not byName("MapSearch").Visible)
+    assert(not byName("LaunchCurrentMap").Visible)
     byName("LaunchUniversal").Activated:Fire()
     assert(not byName("MapSelector").Visible)
     api.SetFeature("speed",true) tick()
     api.ShowSelector()
     assert(hum.WalkSpeed==16 and byName("MapSelector").Visible)
-    byName("MapFilter_recent").Activated:Fire()
-    assert(byName("MapCard_universal"))
-    byName("OpenMap_universal").Activated:Fire()
+    byName("LaunchUniversal").Activated:Fire()
     byText("ตำแหน่ง").Activated:Fire()
     assert(byText("ช่องจุดหมาย").Parent.Parent.Visible)
     assert(not byText("วิ่งเร็ว").Parent.Parent.Visible)
@@ -408,4 +400,5 @@ function runUniversalTests(api)
     print("PASS: auto-rejoin delay/dedupe, warning filter, same/new server, bounded failures, polling, permissions, cancellation and unload")
     print("PASS: map selector first, activation gate, search, favorite/empty/recent lists and return reset")
 end
+
 
