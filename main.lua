@@ -8,7 +8,7 @@ local LP=assert(Players.LocalPlayer,"ต้องเรียกจากฝั�
 local env=(getgenv and getgenv()) or _G
 if env.UniversalHub and env.UniversalHub.Destroy then env.UniversalHub.Destroy() end
 if env.WarZTest and env.WarZTest.Destroy then env.WarZTest.Destroy() end
-local VERSION="3.2.3"
+local VERSION="3.3.0"
 local buildInfo=env.UniversalHubBuildInfo
 if type(buildInfo)~="table" or buildInfo.Version~=VERSION then buildInfo=nil end
 local registry=env.UniversalHubRegistry or {Places={},Universes={}}
@@ -29,6 +29,9 @@ local bounds={speed={0,3.402823e38},jump={10,200},flySpeed={5,150},espDistance={
     clickCPS={1,30},clickMode={1,2},clickPointX={0,1},clickPointY={0,1},
     clickButtonX={0,1},clickButtonY={0,1},rejoinDelay={5,120},rejoinAttempts={1,10}}
 local state={}
+local selectorActive=true
+local activeMapName="ยังไม่ได้เลือก"
+local selectorResize=function() end
 local links,owned,cleanups,logs,features,refreshers={},{},{},{},{},{}
 local dead=false
 local fileName="universal-hub-"..tostring(game.PlaceId)..".json"
@@ -242,6 +245,7 @@ local function paint(b,on)
 end
 local function set(name,value)
     local f=assert(features[name],"ไม่มีฟีเจอร์")
+    if value and selectorActive then notify("เลือกแมพหรือเปิด Universal ก่อน") return false end
     if name=="tapTeleport" and value and state.autoclick then
         notify("ปิดออโต้คลิกก่อนใช้แตะย้ายตำแหน่ง")
         return false
@@ -313,13 +317,14 @@ local dragMode=false
 local function clampPanel()
     local size=gui.AbsoluteSize
     if size.X<=0 or size.Y<=0 then return end
-    panel.Size=UDim2.fromOffset(math.max(1,math.min(660,size.X-24)),math.max(1,math.min(580,size.Y-24)))
+    panel.Size=UDim2.fromOffset(math.max(1,math.min(selectorActive and 840 or 660,size.X-24)),math.max(1,math.min(selectorActive and 700 or 580,size.Y-24)))
     local half=panel.AbsoluteSize/2
     local x=math.clamp(config.panelX*size.X,half.X,math.max(half.X,size.X-half.X))
     local y=math.clamp(config.panelY*size.Y,half.Y,math.max(half.Y,size.Y-half.Y))
     panel.Position=UDim2.fromOffset(x,y)
-    title.Text=size.X<420 and "เมนูหลัก" or "ศูนย์ควบคุม"
+    title.Text=selectorActive and "เลือกแมพ" or (size.X<420 and "เมนูหลัก" or "ศูนย์ควบคุม")
     sub.Visible=size.X>=420
+    selectorResize()
 end
 local function positionFloats()
     local size=gui.AbsoluteSize
@@ -391,6 +396,7 @@ track(gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() clampPanel
 clampPanel() positionFloats()
 -- Auto-clicker: no game-specific remotes, and never catches up with a click burst.
 local clickButton=floating("clickButton","เริ่ม\nคลิก")
+clickButton.Visible=not selectorActive
 positionFloats()
 local virtualInput
 pcall(function() virtualInput=game:GetService("VirtualInputManager") end)
@@ -1015,11 +1021,11 @@ action("settings","ประวัติสถานะและข้อผิ�
 end)
 action("settings","ข้อมูลสคริปต์และแมพ","ดูรุ่น หมายเลขแมพ และความสามารถตัวรัน","info","ดู",function()
     logText.Text="ยูนิเวอร์แซล ฮับ รุ่น "..VERSION.."\nแมพ: "..game.PlaceId.."\nจักรวาล: "..game.GameId..
-        "\nโมดูล: "..(extension and tostring(extension.Name or "เฉพาะแมพ") or "ฐานทั่วไป")..
+        "\nโมดูล: "..activeMapName..
         "\nรหัสไฟล์: "..(buildInfo and buildInfo.Commit or "เรียกไฟล์หลักโดยตรง")..
         "\nเวลาโหลด: "..(buildInfo and buildInfo.LoadedAt or "ไม่ได้ตรวจผ่าน Loader ล่าสุด")..
         "\nบันทึกไฟล์: "..(folderCap and "พร้อมใช้" or "หน่วยความจำชั่วคราว")..
-        "\nอัปเดต: ย่อป้ายผู้เล่นและแปลงขนาดที่บันทึกไว้"
+        "\nอัปเดต: หน้าเลือกแมพ ค้นหา รายการโปรด และใช้ล่าสุด"
     overlay.Visible=true
 end)
 local api={}
@@ -1119,11 +1125,349 @@ track(Run.Stepped:Connect(function()
     end
 end))
 env.UniversalHub=api
-if extension and type(extension.Start)=="function" then
-    local ok,err=pcall(extension.Start,api)
-    if not ok then notify("โมดูลแมพผิดพลาด: "..tostring(err)) end
+local function buildMapSelector()
+    local cardLinks={}
+    local cards={}
+    local moduleScope
+    local root=new("Frame",{Name="MapSelector",Position=UDim2.fromOffset(0,80),
+        Size=UDim2.new(1,0,1,-148),BackgroundColor3=C.bg,BorderSizePixel=0,ZIndex=20},panel)
+    local scroll=new("ScrollingFrame",{Name="MapSelectorScroll",Position=UDim2.fromOffset(14,0),
+        Size=UDim2.new(1,-28,1,0),BackgroundTransparency=1,BorderSizePixel=0,
+        ScrollBarThickness=4,ScrollBarImageColor3=C.accent,AutomaticCanvasSize=Enum.AutomaticSize.Y,
+        CanvasSize=UDim2.new()},root)
+    new("UIListLayout",{Padding=UDim.new(0,12),SortOrder=Enum.SortOrder.LayoutOrder},scroll)
+    new("UIPadding",{PaddingRight=UDim.new(0,8),PaddingBottom=UDim.new(0,8)},scroll)
+    local prefFile="universal-hub-games.json"
+    local preferences={favorites={},recent={}}
+    local function loadPreferences()
+        local raw=memory.selector
+        if folderCap then local ok,value=pcall(read,prefFile) if ok then raw=value end end
+        if not raw then return end
+        local ok,value=pcall(Http.JSONDecode,Http,raw)
+        if not ok or type(value)~="table" or value.schema~=1 then return end
+        if type(value.favorites)=="table" then
+            local count=0
+            for id,on in pairs(value.favorites) do
+                if type(id)=="string" and #id<100 and on==true then
+                    preferences.favorites[id]=true count=count+1
+                    if count>=200 then break end
+                end
+            end
+        end
+        if type(value.recent)=="table" then
+            local seen={}
+            for _,id in ipairs(value.recent) do
+                if type(id)=="string" and #id<100 and not seen[id] then
+                    table.insert(preferences.recent,id) seen[id]=true
+                    if #preferences.recent>=20 then break end
+                end
+            end
+        end
+    end
+    local function savePreferences()
+        local ok,raw=pcall(Http.JSONEncode,Http,{schema=1,favorites=preferences.favorites,recent=preferences.recent})
+        if not ok then notify("บันทึกรายการแมพไม่ได้") return end
+        memory.selector=raw
+        if folderCap then
+            local written=pcall(write,prefFile,raw)
+            if not written then notify("เก็บรายการแมพชั่วคราวแล้ว • เขียนไฟล์ไม่ได้") end
+        end
+    end
+    loadPreferences()
+    local function recent(id)
+        for i=#preferences.recent,1,-1 do if preferences.recent[i]==id then table.remove(preferences.recent,i) end end
+        table.insert(preferences.recent,1,id)
+        if #preferences.recent>20 then table.remove(preferences.recent) end
+        savePreferences()
+    end
+    local function moduleReady(item)
+        return type(item)=="table" and type(item.Start)=="function" and
+            item.Status~="development" and item.Status~="planned" and item.Status~="disabled"
+    end
+    local function validPlace(id) return finite(id) and id>0 and id==math.floor(id) end
+    local currentId=(registry.Places or {})[game.PlaceId] and "place:"..game.PlaceId or
+        ((registry.Universes or {})[game.GameId] and "universe:"..game.GameId or "place:"..game.PlaceId)
+    local current={id=currentId,name=extension and tostring(extension.Name or "แมพปัจจุบัน") or "แมพ #"..game.PlaceId,
+        entry=extension,placeId=game.PlaceId,current=true,ready=moduleReady(extension)}
+    local records={current}
+    local universal={id="universal",name="Universal",base=true,ready=true,
+        description="ระบบพื้นฐานร่วม ใช้กับแมพที่กำลังเล่น"}
+    table.insert(records,universal)
+    for id,item in pairs(registry.Places or {}) do
+        if validPlace(id) and id~=game.PlaceId and type(item)=="table" and #records<200 then
+            table.insert(records,{id="place:"..id,name=tostring(item.Name or "แมพ #"..id),
+                placeId=id,entry=item,ready=moduleReady(item)})
+        end
+    end
+    for id,item in pairs(registry.Universes or {}) do
+        if validPlace(id) and id~=game.GameId and type(item)=="table" and #records<200 then
+            table.insert(records,{id="universe:"..id,name=tostring(item.Name or "จักรวาล #"..id),
+                placeId=validPlace(item.PlaceId) and item.PlaceId or nil,entry=item,ready=moduleReady(item)})
+        end
+    end
+    local banner=new("Frame",{Size=UDim2.new(1,0,0,88),BackgroundColor3=C.card,BorderSizePixel=0,LayoutOrder=1},scroll)
+    round(banner,14)
+    local currentName=text("กำลังเล่น: "..current.name,banner,UDim2.new(1,-172,0,42),UDim2.fromOffset(12,4),18)
+    currentName.Font=Enum.Font.SourceSansSemibold
+    local currentState=text(current.ready and "มีโมดูลพร้อมใช้งาน" or "ใช้ระบบพื้นฐานได้",banner,
+        UDim2.new(1,-172,0,32),UDim2.fromOffset(12,46),14)
+    currentState.TextColor3=C.muted
+    local currentLaunch=button(current.ready and "เปิดแมพนี้" or "เปิด Universal",banner,
+        UDim2.fromOffset(142,48),UDim2.new(1,-154,.5,-24))
+    currentLaunch.Name="LaunchCurrentMap"
+    currentLaunch.BackgroundColor3=C.accent currentLaunch.TextColor3=C.bg
+    local search=new("TextBox",{Name="MapSearch",Size=UDim2.new(1,0,0,48),Text="",PlaceholderText="ค้นหาชื่อแมพ...",
+        PlaceholderColor3=C.muted,ClearTextOnFocus=false,BackgroundColor3=C.card,TextColor3=C.text,
+        Font=Enum.Font.SourceSans,TextSize=18,BorderSizePixel=0,RichText=false,LayoutOrder=2},scroll)
+    round(search,12)
+    local filterRow=new("Frame",{Size=UDim2.new(1,0,0,46),BackgroundTransparency=1,LayoutOrder=3},scroll)
+    new("UIListLayout",{FillDirection=Enum.FillDirection.Horizontal,Padding=UDim.new(0,6)},filterRow)
+    local filter="all"
+    local filterButtons={}
+    local grid=new("Frame",{Name="MapGrid",Size=UDim2.new(1,0,0,0),BackgroundTransparency=1,LayoutOrder=4},scroll)
+    local gridLayout=new("UIGridLayout",{CellPadding=UDim2.fromOffset(12,12),SortOrder=Enum.SortOrder.LayoutOrder},grid)
+    local empty=text("ไม่พบแมพในรายการนี้",scroll,UDim2.new(1,0,0,48),UDim2.new(),17)
+    empty.Name="MapEmptyState" empty.LayoutOrder=5 empty.Visible=false empty.TextXAlignment=Enum.TextXAlignment.Center
+    local universalLaunch=button("ใช้ระบบพื้นฐาน Universal",scroll,UDim2.new(1,0,0,48),UDim2.new())
+    universalLaunch.LayoutOrder=6 universalLaunch.Name="LaunchUniversal"
+    local info=text("ทะเบียนยังไม่มีแมพเฉพาะเพิ่มเติม • เพิ่มแมพจริงได้ภายหลัง",scroll,
+        UDim2.new(1,0,0,48),UDim2.new(),14)
+    info.LayoutOrder=7 info.TextColor3=C.muted
+    if #records>2 or current.ready then info.Text="เลือกแมพปัจจุบัน หรือดูรายละเอียดแมพอื่นก่อนเข้าเกม" end
+    local detail=new("Frame",{Name="MapDetails",Size=UDim2.fromScale(1,1),BackgroundColor3=C.bg,
+        BorderSizePixel=0,Visible=false,ZIndex=30},root)
+    local detailScroll=new("ScrollingFrame",{Position=UDim2.fromOffset(14,0),Size=UDim2.new(1,-28,1,0),
+        BackgroundTransparency=1,BorderSizePixel=0,AutomaticCanvasSize=Enum.AutomaticSize.Y,
+        CanvasSize=UDim2.new(),ScrollBarThickness=4},detail)
+    new("UIListLayout",{Padding=UDim.new(0,12),SortOrder=Enum.SortOrder.LayoutOrder},detailScroll)
+    local detailBack=button("กลับรายการแมพ",detailScroll,UDim2.new(1,0,0,46),UDim2.new())
+    detailBack.LayoutOrder=1
+    local detailTitle=text("",detailScroll,UDim2.new(1,0,0,60),UDim2.new(),24)
+    detailTitle.Font=Enum.Font.SourceSansBold detailTitle.LayoutOrder=2
+    local detailBody=text("",detailScroll,UDim2.new(1,0,0,142),UDim2.new(),17)
+    detailBody.TextYAlignment=Enum.TextYAlignment.Top detailBody.LayoutOrder=3
+    local detailJoin=button("เข้าเกมนี้",detailScroll,UDim2.new(1,0,0,48),UDim2.new())
+    detailJoin.Name="JoinSelectedMap" detailJoin.LayoutOrder=4
+    local selectedRecord
+    local visibleCount=0
+    local function clearCards()
+        for _,connection in ipairs(cardLinks) do connection:Disconnect() end
+        cardLinks={}
+        for _,item in ipairs(cards) do item:Destroy() end
+        cards={}
+    end
+    local function relayout()
+        local columns=panel.AbsoluteSize.X>=600 and 2 or 1
+        gridLayout.FillDirectionMaxCells=columns
+        gridLayout.CellSize=UDim2.new(1/columns,-12*(columns-1)/columns,0,248)
+        grid.Size=UDim2.new(1,0,0,visibleCount>0 and math.ceil(visibleCount/columns)*260-12 or 0)
+    end
+    local function stopModule()
+        local scope=moduleScope
+        if not scope then return end
+        moduleScope=nil scope.alive=false
+        for _,id in ipairs(scope.features) do
+            if features[id] then if state[id] then set(id,false) end features[id]=nil state[id]=nil end
+        end
+        for _,connection in ipairs(scope.connections) do connection:Disconnect() end
+        for i=#links,1,-1 do
+            if scope.connectionSet[links[i]] then table.remove(links,i) end
+        end
+        for i=#scope.cleanups,1,-1 do guarded(scope.cleanups[i]) end
+        for _,frame in ipairs(scope.frames) do frame:Destroy() end
+        for _,key in ipairs(scope.pages) do
+            if pages[key] then pages[key]:Destroy() tabButtons[key]:Destroy() end
+            pages[key]=nil tabButtons[key]=nil orders[key]=nil
+        end
+    end
+    local function startModule(item)
+        if not item then return true end
+        local scope={alive=true,features={},connections={},connectionSet={},cleanups={},frames={},pages={}}
+        moduleScope=scope
+        local proxy=setmetatable({},{__index=api})
+        local function rememberConnection(connection)
+            if not scope.connectionSet[connection] then
+                scope.connectionSet[connection]=true table.insert(scope.connections,connection)
+            end
+        end
+        local function captureLinks(fn)
+            assert(scope.alive,"โมดูลถูกปิดแล้ว")
+            local start=#links
+            local ok,result=pcall(fn)
+            for i=start+1,#links do rememberConnection(links[i]) end
+            if not ok then error(result) end
+            return result
+        end
+        proxy.AddPage=function(key,name)
+            assert(type(key)=="string" and key~="" and type(name)=="string","ข้อมูลหมวดแมพไม่ถูกต้อง")
+            captureLinks(function() addPage(key,name) end)
+            table.insert(scope.pages,key)
+        end
+        proxy.AddToggle=function(page,id,name,description,key,callback)
+            assert(pages[page] and type(id)=="string" and type(name)=="string" and type(description)=="string" and shapes[key],
+                "ข้อมูลฟีเจอร์แมพไม่ถูกต้อง")
+            captureLinks(function() toggle(page,id,name,description,key,callback) end)
+            table.insert(scope.features,id) table.insert(scope.frames,features[id].button.Parent)
+        end
+        proxy.AddAction=function(...)
+            local args={...}
+            assert(pages[args[1]] and type(args[2])=="string" and type(args[3])=="string" and shapes[args[4]]
+                and type(args[5])=="string" and type(args[6])=="function","ข้อมูลปุ่มแมพไม่ถูกต้อง")
+            local b=captureLinks(function() return action(table.unpack(args)) end)
+            table.insert(scope.frames,b.Parent)
+            return b
+        end
+        proxy.Track=function(connection)
+            if not scope.alive then connection:Disconnect() error("โมดูลถูกปิดแล้ว") end
+            rememberConnection(connection) return track(connection)
+        end
+        proxy.OnCleanup=function(callback) assert(scope.alive,"โมดูลถูกปิดแล้ว") table.insert(scope.cleanups,callback) end
+        local ok,err=pcall(item.Start,proxy)
+        if not ok or not scope.alive or dead then
+            stopModule()
+            if not ok then notify("เปิดโมดูลแมพไม่สำเร็จ: "..tostring(err)) end
+            return false
+        end
+        return true
+    end
+    local function openCore(record)
+        resetFeatures() stopModule()
+        local item=(record and record.ready and not record.base) and record.entry or nil
+        if item and not startModule(item) then return false end
+        activeMapName=item and record.name or "ฐานทั่วไป"
+        selectorActive=false root.Visible=false detail.Visible=false nav.Visible=true
+        clickButton.Visible=true
+        title.Text="ศูนย์ควบคุม" sub.Text=activeMapName.." • รุ่น "..VERSION
+        selectTab("move") clampPanel() positionFloats()
+        recent(record and record.id or "universal")
+        notify("เปิด "..activeMapName.." แล้ว • ทุกฟีเจอร์เริ่มปิด")
+        return true
+    end
+    local render
+    local function showSelector()
+        if dead then return end
+        resetFeatures() stopModule()
+        selectorActive=true root.Visible=true detail.Visible=false nav.Visible=false
+        activeMapName="ยังไม่ได้เลือก"
+        for _,page in pairs(pages) do page.Visible=false end
+        clickButton.Visible=false up.Visible=false down.Visible=false
+        dragMode=false markerGui.Enabled=false pointGui.Enabled=false selectingPoint=false targetDrag=nil
+        title.Text="เลือกแมพ" sub.Text="สคริปต์เดียว • รุ่น "..VERSION
+        render() clampPanel()
+        notify("เลือกแมพปัจจุบัน หรือเปิดระบบพื้นฐาน Universal")
+    end
+    local function showDetail(record)
+        selectedRecord=record detail.Visible=true
+        detailTitle.Text=record.name
+        local statusText=record.base and "ระบบพื้นฐานพร้อมใช้" or
+            (record.ready and "โมดูลพร้อมใช้" or "โมดูลเฉพาะยังไม่พร้อม")
+        detailBody.Text=statusText.."\nรุ่นโมดูล: "..tostring(record.entry and record.entry.Version or "ยังไม่ระบุ")..
+            "\n"..tostring(record.entry and record.entry.Description or record.description or "ใช้ระบบพื้นฐานร่วมกับโมดูลเฉพาะแมพ")..
+            "\n\nการเลือกการ์ดไม่ย้ายเกม ต้องกดเข้าเกมนี้เพื่อยืนยัน"
+        detailJoin.Text=(record.current or record.base) and "เปิดระบบ" or
+            (record.placeId and "เข้าเกมนี้" or "ยังไม่มี PlaceId สำหรับเข้าเกม")
+    end
+    local function activateRecord(record)
+        if record.current or record.base then
+            openCore(record)
+        else showDetail(record) end
+    end
+    render=function()
+        clearCards()
+        local query=search.Text:lower()
+        local recentIndex={}
+        for index,id in ipairs(preferences.recent) do recentIndex[id]=index end
+        local matches={}
+        for _,record in ipairs(records) do
+            local allowed=filter=="all" or (filter=="favorites" and preferences.favorites[record.id]) or
+                (filter=="recent" and recentIndex[record.id])
+            if allowed and (query=="" or record.name:lower():find(query,1,true)) then table.insert(matches,record) end
+        end
+        table.sort(matches,function(a,b)
+            if filter=="recent" then return recentIndex[a.id]<recentIndex[b.id] end
+            if a.current~=b.current then return a.current==true end
+            if a.name==b.name then return a.id<b.id end
+            return a.name:lower()<b.name:lower()
+        end)
+        visibleCount=#matches empty.Visible=visibleCount==0
+        for index,record in ipairs(matches) do
+            local f=new("Frame",{Name="MapCard_"..record.id,BackgroundColor3=C.card,BorderSizePixel=0,LayoutOrder=index},grid)
+            round(f,14) table.insert(cards,f)
+            local imageFrame=new("Frame",{Position=UDim2.fromOffset(10,10),Size=UDim2.new(1,-20,0,92),
+                BackgroundColor3=Color3.fromRGB(38,61,77),BorderSizePixel=0,ClipsDescendants=true},f)
+            round(imageFrame,10)
+            local fallback=text(record.base and "U" or "เกม",imageFrame,UDim2.fromScale(1,1),UDim2.new(),30)
+            fallback.TextColor3=C.accent fallback.TextXAlignment=Enum.TextXAlignment.Center
+            if record.placeId then
+                new("ImageLabel",{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,
+                    Image=tostring(record.entry and record.entry.Thumbnail or
+                    ("rbxthumb://type=GameIcon&id="..record.placeId.."&w=150&h=150")),ScaleType=Enum.ScaleType.Crop},imageFrame)
+            end
+            local heading=text(record.name,f,UDim2.new(1,-20,0,42),UDim2.fromOffset(10,106),18)
+            heading.Font=Enum.Font.SourceSansSemibold heading.TextTruncate=Enum.TextTruncate.AtEnd
+            local stateText=record.base and "ระบบพื้นฐาน • พร้อมใช้" or
+                (record.current and (record.ready and "แมพปัจจุบัน • พร้อมใช้" or "แมพปัจจุบัน • ฐานทั่วไป") or
+                (record.ready and "พร้อมใช้" or "กำลังพัฒนา"))
+            local badge=text(stateText,f,UDim2.new(1,-20,0,28),UDim2.fromOffset(10,150),14)
+            badge.TextColor3=C.accent
+            local open=button((record.current or record.base) and "เปิดระบบ" or "รายละเอียด",f,
+                UDim2.new(1,-76,0,46),UDim2.fromOffset(10,188))
+            open.Name="OpenMap_"..record.id
+            table.insert(cardLinks,open.Activated:Connect(function() guarded(activateRecord,record) end))
+            local favorite=button(preferences.favorites[record.id] and "★" or "☆",f,
+                UDim2.fromOffset(46,46),UDim2.new(1,-56,0,188))
+            favorite.Name="FavoriteMap_"..record.id favorite.TextSize=25
+            favorite.TextColor3=preferences.favorites[record.id] and C.accent or C.muted
+            table.insert(cardLinks,favorite.Activated:Connect(function()
+                preferences.favorites[record.id]=not preferences.favorites[record.id] or nil
+                savePreferences() render()
+            end))
+        end
+        for key,b in pairs(filterButtons) do
+            b.BackgroundColor3=key==filter and C.accent or C.card b.TextColor3=key==filter and C.bg or C.muted
+        end
+        relayout()
+    end
+    for _,item in ipairs({{"all","ทั้งหมด"},{"favorites","รายการโปรด"},{"recent","ใช้ล่าสุด"}}) do
+        local key=item[1]
+        local b=button(item[2],filterRow,UDim2.new(1/3,-4,1,0),UDim2.new())
+        b.Name="MapFilter_"..key filterButtons[key]=b
+        track(b.Activated:Connect(function() filter=key render() end))
+    end
+    track(search:GetPropertyChangedSignal("Text"):Connect(render))
+    track(currentLaunch.Activated:Connect(function() guarded(openCore,current) end))
+    track(universalLaunch.Activated:Connect(function() guarded(openCore,universal) end))
+    track(detailBack.Activated:Connect(function() detail.Visible=false end))
+    track(detailJoin.Activated:Connect(function()
+        local record=selectedRecord
+        if not record then return end
+        if record.current or record.base then guarded(activateRecord,record)
+        elseif record.placeId then
+            guarded(function() Teleport:Teleport(record.placeId,LP) notify("ส่งคำขอเข้า "..record.name.." แล้ว") end)
+        else notify("ทะเบียนแมพนี้ยังไม่มี PlaceId สำหรับเข้าเกม") end
+    end))
+    selectorResize=relayout
+    track(panel:GetPropertyChangedSignal("AbsoluteSize"):Connect(relayout))
+    api.OpenUniversal=function() return openCore(universal) end
+    api.OpenCurrentMap=function() return openCore(current) end
+    api.ShowSelector=showSelector
+    action("settings","กลับหน้าเลือกแมพ","ปิดฟีเจอร์และล้างโมดูลก่อนกลับรายการแมพ","layout","เลือกแมพ",showSelector)
+    api.OnCleanup(function() stopModule() clearCards() selectorResize=function() end end)
+    showSelector()
+    -- Query only display metadata. Failure leaves the PlaceId label and Universal usable.
+    task.spawn(function()
+        local ok,product=pcall(function()
+            return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId,Enum.InfoType.Asset)
+        end)
+        if dead or not ok or type(product)~="table" or type(product.Name)~="string" then return end
+        if not extension then current.name=product.Name end
+        currentName.Text="กำลังเล่น: "..current.name
+        if selectorActive then render() end
+    end)
 end
+buildMapSelector()
 return api
+
 
 
 
