@@ -8,7 +8,7 @@ local LP=assert(Players.LocalPlayer,"ต้องเรียกจากฝั�
 local env=(getgenv and getgenv()) or _G
 if env.UniversalHub and env.UniversalHub.Destroy then env.UniversalHub.Destroy() end
 if env.WarZTest and env.WarZTest.Destroy then env.WarZTest.Destroy() end
-local VERSION="3.2.1"
+local VERSION="3.2.2"
 local buildInfo=env.UniversalHubBuildInfo
 if type(buildInfo)~="table" or buildInfo.Version~=VERSION then buildInfo=nil end
 local registry=env.UniversalHubRegistry or {Places={},Universes={}}
@@ -399,21 +399,50 @@ local lastClick=os.clock()
 local pendingRelease
 local clickCount=0
 local pointGui=own(new("ScreenGui",{Name="UniversalClickPoint",ResetOnSpawn=false,
-    IgnoreGuiInset=true,DisplayOrder=2000,Enabled=false},LP.PlayerGui))
-local capture=button("แตะจุดที่ต้องการคลิกอัตโนมัติ\nการแตะครั้งนี้ใช้ตั้งจุดเท่านั้น",pointGui,
-    UDim2.fromScale(1,1),UDim2.new())
-capture.BackgroundTransparency=.3 capture.TextSize=22
-local cancelPoint=button("ยกเลิก",pointGui,UDim2.fromOffset(100,48),UDim2.new(.5,-50,0,20))
-cancelPoint.ZIndex=2
+    IgnoreGuiInset=true,DisplayOrder=2001,Enabled=false},LP.PlayerGui))
+local pointBar=new("Frame",{AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,12),
+    Size=UDim2.fromOffset(292,112),BackgroundColor3=C.bg,BorderSizePixel=0},pointGui)
+round(pointBar,14)
+local pointHint=text("ลากเป้าไปที่จุดคลิก แล้วกดเสร็จ",pointBar,
+    UDim2.new(1,-20,0,42),UDim2.fromOffset(10,4),18)
+pointHint.TextXAlignment=Enum.TextXAlignment.Center
+local confirmPoint=button("เสร็จ",pointBar,UDim2.fromOffset(124,48),UDim2.fromOffset(14,54))
+local cancelPoint=button("ยกเลิก",pointBar,UDim2.fromOffset(124,48),UDim2.fromOffset(154,54))
 local markerGui=own(new("ScreenGui",{Name="UniversalClickMarker",ResetOnSpawn=false,
-    IgnoreGuiInset=true,DisplayOrder=49,Enabled=false},LP.PlayerGui))
-local marker=new("Frame",{AnchorPoint=Vector2.new(.5,.5),Size=UDim2.fromOffset(24,24),
-    BackgroundTransparency=1,Active=false},markerGui)
-round(marker,24)
-new("UIStroke",{Color=C.accent,Thickness=2},marker)
-local markerDot=new("Frame",{AnchorPoint=Vector2.new(.5,.5),Size=UDim2.fromOffset(4,4),
-    Position=UDim2.fromScale(.5,.5),BackgroundColor3=C.accent,BorderSizePixel=0,Active=false},marker)
-round(markerDot,4)
+    IgnoreGuiInset=true,DisplayOrder=2000,Enabled=false},LP.PlayerGui))
+local marker=new("Frame",{Name="UniversalClickTarget",AnchorPoint=Vector2.new(.5,.5),
+    Size=UDim2.fromOffset(46,46),BackgroundColor3=Color3.fromRGB(12,18,28),
+    BackgroundTransparency=.2,Active=false,BorderSizePixel=0},markerGui)
+round(marker,46)
+local targetStroke=new("UIStroke",{Color=C.accent,Thickness=3},marker)
+for _,shape in ipairs({
+    {UDim2.new(1,14,0,2),UDim2.new(0,-7,.5,-1)},
+    {UDim2.new(0,2,1,14),UDim2.new(.5,-1,0,-7)},
+}) do
+    new("Frame",{Size=shape[1],Position=shape[2],BackgroundColor3=C.accent,
+        BorderSizePixel=0,Active=false},marker)
+end
+local markerDot=new("Frame",{AnchorPoint=Vector2.new(.5,.5),Size=UDim2.fromOffset(6,6),
+    Position=UDim2.fromScale(.5,.5),BackgroundColor3=Color3.fromRGB(255,107,119),
+    BorderSizePixel=0,Active=false},marker)
+round(markerDot,6)
+local targetLabel=text("เป้าคลิก",marker,UDim2.fromOffset(160,30),UDim2.new(.5,-80,1,10),17)
+targetLabel.TextXAlignment=Enum.TextXAlignment.Center
+targetLabel.TextStrokeTransparency=.1
+local targetHandle=new("TextButton",{Name="UniversalClickTargetHandle",Text="",
+    AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),
+    Size=UDim2.fromOffset(88,88),BackgroundTransparency=1,BorderSizePixel=0,Visible=false},marker)
+local targetDrag
+local pointBeforeEdit
+local beginPointSelection
+local function positionTarget()
+    local camera=workspace.CurrentCamera
+    if not camera then return end
+    local size=camera.ViewportSize
+    if size.X<=0 or size.Y<=0 then return end
+    marker.Position=UDim2.fromOffset(config.clickPointX*size.X,config.clickPointY*size.Y)
+end
+positionTarget()
 local function releaseClick()
     if pendingRelease and virtualInput then
         local p=pendingRelease
@@ -428,7 +457,7 @@ local function refreshClickButton()
 end
 toggle("click","autoclick","ออโต้คลิก","ตั้งจุดก่อนเปิด แล้ว ย่อเมนู เพื่อเริ่มคลิก","clicking",function(on)
     if on then
-        assert(config.clickReady,"กดเลือกจุดคลิกก่อนเปิดใช้งาน")
+        assert(config.clickReady,"ลากเป้าแล้วกดเสร็จก่อนเปิดใช้งาน")
         assert(virtualInput,"ตัวรันนี้ไม่มีระบบจำลองคลิกที่รองรับ")
         releaseClick()
         assert(not pendingRelease,"ตัวรันยังปล่อยปุ่มคลิกเดิมไม่ได้")
@@ -437,7 +466,7 @@ toggle("click","autoclick","ออโต้คลิก","ตั้งจุด�
         notify("ออโต้คลิกพร้อม • ย่อเมนูเพื่อทำงาน")
     else
         clickHeld={} releaseClick()
-        markerGui.Enabled=false
+        markerGui.Enabled=config.clickMarker and pages.click.Visible
     end
     refreshClickButton()
 end)
@@ -453,27 +482,63 @@ table.insert(refreshers,function()
     if state.autoclick and not config.clickReady then set("autoclick",false) end
     clickHeld={} lastClick=os.clock() refreshClickButton()
 end)
-local function endPointSelection()
-    selectingPoint=false pointGui.Enabled=false panel.Visible=true menu.Visible=false
+local function endPointSelection(commit)
+    if not selectingPoint then return end
+    if commit then
+        config.clickReady=true
+        notify(string.format("ใช้เป้าคลิกที่ %.1f%% / %.1f%% • ย่อเมนูแล้วเปิดคลิก",
+            config.clickPointX*100,config.clickPointY*100))
+    elseif pointBeforeEdit then
+        config.clickPointX=pointBeforeEdit.x config.clickPointY=pointBeforeEdit.y
+        config.clickReady=pointBeforeEdit.ready
+        notify("ยกเลิกการย้ายเป้าแล้ว")
+    end
+    selectingPoint=false targetDrag=nil pointBeforeEdit=nil waitForRelease=nil
+    pointGui.Enabled=false panel.Visible=true menu.Visible=false
+    positionTarget()
     lastClick=os.clock()
 end
-action("click","เลือกจุดคลิก","แตะจุดบนเกม ตำแหน่งบันทึกเป็นสัดส่วนหน้าจอ","touchPoint","เลือกจุด",function()
-    selectingPoint=true clickHeld={} markerGui.Enabled=false
-    panel.Visible=false menu.Visible=false pointGui.Enabled=true
-end)
-track(cancelPoint.Activated:Connect(endPointSelection))
-track(capture.InputBegan:Connect(function(i)
+beginPointSelection=function()
+    if selectingPoint then return end
+    pointBeforeEdit={x=config.clickPointX,y=config.clickPointY,ready=config.clickReady}
+    selectingPoint=true clickHeld={} waitForRelease=nil
+    panel.Visible=false menu.Visible=false pointGui.Enabled=true markerGui.Enabled=true
+    targetHandle.Visible=true positionTarget()
+    notify("ลากเป้าให้ตรงตำแหน่ง แล้วกดเสร็จ • ยังไม่ส่งคลิกขณะจัดวาง")
+end
+action("click","เลือกจุดคลิก","มีเป้าให้ลาก กดเสร็จเพื่อยืนยันตำแหน่ง","touchPoint","ลากเป้า",beginPointSelection)
+track(confirmPoint.Activated:Connect(function() endPointSelection(true) end))
+track(cancelPoint.Activated:Connect(function() endPointSelection(false) end))
+track(targetHandle.InputBegan:Connect(function(i)
     if i.UserInputType~=Enum.UserInputType.Touch and i.UserInputType~=Enum.UserInputType.MouseButton1 then return end
+    if state.autoclick and not selectingPoint then return end
+    beginPointSelection()
     local camera=workspace.CurrentCamera
-    if not camera or camera.ViewportSize.X<=0 or camera.ViewportSize.Y<=0 then return end
-    config.clickPointX=math.clamp(i.Position.X/camera.ViewportSize.X,0,1)
-    config.clickPointY=math.clamp(i.Position.Y/camera.ViewportSize.Y,0,1)
-    config.clickReady=true waitForRelease=i
-    endPointSelection()
-    notify(string.format("ตั้งจุดคลิกแล้ว: %.1f%% / %.1f%% • กดบันทึกเพื่อเก็บค่า",
-        config.clickPointX*100,config.clickPointY*100))
+    if not camera then return end
+    targetDrag={input=i,start=i.Position,x=config.clickPointX*camera.ViewportSize.X,
+        y=config.clickPointY*camera.ViewportSize.Y}
+    waitForRelease=i
 end))
-option("click","clickMarker","แสดงจุดคลิก","วงกลมสีมิ้นต์แสดงจุดที่กำลังคลิก","touchPoint")
+track(Input.InputChanged:Connect(function(i)
+    local drag=targetDrag
+    if not selectingPoint or not drag then return end
+    if i~=drag.input and not (drag.input.UserInputType==Enum.UserInputType.MouseButton1 and
+        i.UserInputType==Enum.UserInputType.MouseMovement) then return end
+    local camera=workspace.CurrentCamera
+    if not camera then return end
+    local size=camera.ViewportSize
+    if size.X<=0 or size.Y<=0 then return end
+    local delta=i.Position-drag.start
+    config.clickPointX=math.clamp((drag.x+delta.X)/size.X,0,1)
+    config.clickPointY=math.clamp((drag.y+delta.Y)/size.Y,0,1)
+    positionTarget()
+end))
+local _,liveHeading,liveClickStatus=card("click","สถานะออโต้คลิก","ยังไม่เปิด","info",116)
+liveHeading.Size=UDim2.new(1,-56,0,42)
+liveClickStatus.Size=UDim2.new(1,-56,0,62)
+liveClickStatus.Name="UniversalClickStatus"
+local clickInputError=false
+option("click","clickMarker","แสดงจุดคลิก","แสดงเป้าในหมวดคลิกและระหว่างเปิดออโต้คลิก","touchPoint")
 action("click","จำนวนการคลิกที่ส่ง","นับการส่งอินพุตสำเร็จ ไม่ใช่ผลตอบรับของเกม","info","ดู",function()
     notify("ส่งอินพุตคลิกแล้ว "..clickCount.." ครั้ง • ไม่ยืนยันว่าเกมรับทุกครั้ง")
 end)
@@ -489,22 +554,24 @@ track(clickButton.InputBegan:Connect(function(i)
 end))
 track(Input.InputEnded:Connect(function(i)
     clickHeld[i]=nil
+    if targetDrag and targetDrag.input==i then targetDrag=nil end
     if waitForRelease==i then waitForRelease=nil lastClick=os.clock() end
 end))
-track(Input.WindowFocusReleased:Connect(function() focused=false clickHeld={} waitForRelease=nil releaseClick() end))
+track(Input.WindowFocusReleased:Connect(function() focused=false clickHeld={} targetDrag=nil waitForRelease=nil releaseClick() end))
 track(Input.WindowFocused:Connect(function() focused=true lastClick=os.clock() end))
 local lastClickViewport
 track(gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
     local size=gui.AbsoluteSize
     if lastClickViewport and lastClickViewport.X>0 and lastClickViewport.Y>0 and
         (size.X~=lastClickViewport.X or size.Y~=lastClickViewport.Y) then
+        targetDrag=nil waitForRelease=nil
         if state.autoclick then set("autoclick",false) end
         if config.clickReady then config.clickReady=false notify("หน้าจอเปลี่ยนขนาด • กรุณาเลือกจุดคลิกใหม่") end
     end
     lastClickViewport=size
 end))
 lastClickViewport=gui.AbsoluteSize
-table.insert(cleanups,function() selectingPoint=false clickHeld={} releaseClick() end)
+table.insert(cleanups,function() selectingPoint=false targetDrag=nil clickHeld={} releaseClick() end)
 track(Run.Heartbeat:Connect(function()
     if dead then return end
     local camera=workspace.CurrentCamera
@@ -514,7 +581,29 @@ track(Run.Heartbeat:Connect(function()
         or not hum or hum.Health<=0 or Input:GetFocusedTextBox()~=nil or (gameGui and gameGui.MenuIsOpen)
     local running=state.autoclick and config.clickReady and not paused and
         (config.clickMode==1 or next(clickHeld)~=nil)
-    markerGui.Enabled=running and config.clickMarker and camera~=nil
+    -- Keep the target visible while the click tab is open, even when paused.
+    markerGui.Enabled=camera~=nil and (selectingPoint or
+        (config.clickMarker and (state.autoclick or (panel.Visible and pages.click.Visible))))
+    targetHandle.Visible=selectingPoint or (not state.autoclick and panel.Visible and pages.click.Visible)
+    marker.Size=UDim2.fromOffset(selectingPoint and 58 or 46,selectingPoint and 58 or 46)
+    targetLabel.Text=selectingPoint and "ลากเป้า" or "เป้าคลิก"
+    positionTarget()
+    local reason="กำลังส่งคลิก"
+    if selectingPoint then reason="พัก: กำลังลากเป้า"
+    elseif not state.autoclick then reason=clickInputError and "หยุด: ตัวรันปฏิเสธอินพุต" or "ปิดอยู่"
+    elseif not config.clickReady then reason="พัก: กรุณายืนยันตำแหน่งเป้า"
+    elseif panel.Visible then reason="พัก: เมนูเปิด ให้กดย่อ"
+    elseif waitForRelease then reason="พัก: รอปล่อยนิ้ว"
+    elseif not focused then reason="พัก: ออกจากหน้าต่าง"
+    elseif dragMode then reason="พัก: กำลังจัดปุ่มลอย"
+    elseif not hum or hum.Health<=0 then reason="พัก: ตัวละครยังไม่พร้อม"
+    elseif Input:GetFocusedTextBox()~=nil then reason="พัก: กำลังพิมพ์"
+    elseif gameGui and gameGui.MenuIsOpen then reason="พัก: เมนู Roblox เปิด"
+    elseif config.clickMode==2 and next(clickHeld)==nil then reason="รอกดปุ่มลอยค้าง" end
+    liveClickStatus.Text=reason.." • ส่งแล้ว "..clickCount.." ครั้ง"
+    if state.autoclick and panel.Visible and pages.click.Visible then
+        status.Text="ออโต้คลิก: "..reason.." • ส่งแล้ว "..clickCount.." ครั้ง"
+    end
     if not running or not camera then lastClick=os.clock() return end
     local size=camera.ViewportSize
     if size.X<=0 or size.Y<=0 then return end
@@ -522,7 +611,11 @@ track(Run.Heartbeat:Connect(function()
     local y=math.clamp(math.floor(size.Y*config.clickPointY+.5),0,math.max(0,size.Y-1))
     marker.Position=UDim2.fromOffset(x,y)
     for _,object in ipairs(LP.PlayerGui:GetGuiObjectsAtPosition(x,y)) do
-        if object:IsDescendantOf(gui) then lastClick=os.clock() markerGui.Enabled=false return end
+        if object:IsDescendantOf(gui) then
+            lastClick=os.clock()
+            liveClickStatus.Text="พัก: เป้าทับปุ่มของ Hub • ส่งแล้ว "..clickCount.." ครั้ง"
+            return
+        end
     end
     local now=os.clock()
     if now-lastClick<1/config.clickCPS then return end
@@ -532,11 +625,14 @@ track(Run.Heartbeat:Connect(function()
     local upOK,upError=pcall(function() virtualInput:SendMouseButtonEvent(x,y,0,false,game,0) end)
     if upOK then pendingRelease=nil end
     if not downOK or not upOK then
+        clickInputError=true
         set("autoclick",false)
         notify("ออโต้คลิกหยุด • ตัวรันปฏิเสธอินพุต: "..tostring(downError or upError))
         return
     end
+    clickInputError=false
     clickCount=clickCount+1
+    liveClickStatus.Text="กำลังส่งคลิก • ส่งแล้ว "..clickCount.." ครั้ง"
 end))
 local originals=setmetatable({},{__mode="k"})
 local collisions=setmetatable({},{__mode="k"})
@@ -622,7 +718,7 @@ end
 toggle("position","tapTeleport","แตะเพื่อย้ายตำแหน่ง","มือถือแตะฉากสองครั้ง • คอมกด Ctrl แล้วคลิก","cursor")
 local lastTap,lastPoint=0,nil
 local function worldTap(i,processed)
-    if processed or not state.tapTeleport or Input:GetFocusedTextBox() then return end
+    if processed or selectingPoint or not state.tapTeleport or Input:GetFocusedTextBox() then return end
     local touch=i.UserInputType==Enum.UserInputType.Touch
     if not touch and i.UserInputType~=Enum.UserInputType.MouseButton1 then return end
     local point=Vector2.new(i.Position.X,i.Position.Y)
@@ -918,7 +1014,7 @@ action("settings","ข้อมูลสคริปต์และแมพ","�
         "\nรหัสไฟล์: "..(buildInfo and buildInfo.Commit or "เรียกไฟล์หลักโดยตรง")..
         "\nเวลาโหลด: "..(buildInfo and buildInfo.LoadedAt or "ไม่ได้ตรวจผ่าน Loader ล่าสุด")..
         "\nบันทึกไฟล์: "..(folderCap and "พร้อมใช้" or "หน่วยความจำชั่วคราว")..
-        "\nอัปเดต: กลับเข้าอัตโนมัติเมื่อพบข้อความหลุด/ถูกเตะ"
+        "\nอัปเดต: เป้าคลิกลากได้และแสดงเหตุผลเมื่อพักคลิก"
     overlay.Visible=true
 end)
 local api={}
@@ -1023,6 +1119,7 @@ if extension and type(extension.Start)=="function" then
     if not ok then notify("โมดูลแมพผิดพลาด: "..tostring(err)) end
 end
 return api
+
 
 
 
