@@ -268,12 +268,21 @@ function runUniversalTests(api)
             if o.Name=="ESPHealthFill" then fill=o end
         end
     end
-    assert(name and name.Text==enemy.DisplayName and name.TextSize>=20)
+    assert(name and name.Text==enemy.DisplayName and name.TextSize==18)
+    local tag=stats.Parent.Parent
+    assert(tag.Size.X.Offset==190 and tag.Size.Y.Offset==86,"default player tag is not compact")
     assert(stats and stats.Text:find("เลือด 80/100",1,true) and stats.Text:find("\n",1,true))
     assert(fill and math.abs(fill.Size.X.Scale-.8)<.001)
     numeric("ขนาดป้ายผู้เล่น").Text="1.5x" numeric("ขนาดป้ายผู้เล่น").FocusLost:Fire()
     enemy.Character.Humanoid.Health=20 tick()
-    assert(name.TextSize==30 and math.abs(fill.Size.X.Scale-.2)<.001)
+    assert(name.TextSize==27 and math.abs(fill.Size.X.Scale-.2)<.001)
+    files["universal-hub-123.json"]=http:JSONEncode({schema=1,settings={espScale=1.2}})
+    rowButton("โหลดการตั้งค่า").Activated:Fire() tick()
+    assert(numeric("ขนาดป้ายผู้เล่น").Text=="1x" and tag.Size.X.Offset==190,
+        "legacy ESP scale did not migrate: "..numeric("ขนาดป้ายผู้เล่น").Text.." width "..tag.Size.X.Offset)
+    rowButton("บันทึกการตั้งค่า").Activated:Fire()
+    rowButton("โหลดการตั้งค่า").Activated:Fire() tick()
+    assert(numeric("ขนาดป้ายผู้เล่น").Text=="1x","ESP scale migrated more than once")
     rowButton("แสดงชื่อ").Activated:Fire() tick() assert(not name.Visible)
     rowButton("แสดงพลังชีวิต").Activated:Fire() tick() assert(not fill.Parent.Visible)
     rowButton("แสดงระยะทาง").Activated:Fire() tick() assert(not stats.Parent.Parent.Enabled)
