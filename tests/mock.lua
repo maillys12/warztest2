@@ -110,8 +110,8 @@ enemy.Character.HumanoidRootPart.Position=Vector3.new(0,10,20)
 players={LocalPlayer=LP,PlayerRemoving=signal()}
 function players:GetPlayers() return {LP,enemy} end
 run={Heartbeat=signal(),Stepped=signal()}
-input={InputBegan=signal(),InputEnded=signal(),InputChanged=signal(),WindowFocusReleased=signal(),JumpRequest=signal(),keys={}}
-function input:GetFocusedTextBox() return nil end
+input={InputBegan=signal(),InputEnded=signal(),InputChanged=signal(),WindowFocusReleased=signal(),WindowFocused=signal(),JumpRequest=signal(),keys={}}
+function input:GetFocusedTextBox() return focusedTextBox end
 function input:IsKeyDown(key) return self.keys[key] or false end
 local function clone(t) if type(t)~="table" then return t end local out={} for k,v in pairs(t) do out[k]=clone(v) end return out end
 jsonValues={}
@@ -128,7 +128,14 @@ teleport={TeleportInitFailed=signal(),calls={}}
 function teleport:TeleportToPlaceInstance(place,job,player)
     table.insert(self.calls,{place=place,job=job,player=player})
 end
-local services={Players=players,RunService=run,UserInputService=input,HttpService=http,TeleportService=teleport}
+virtualInput={events={}}
+function virtualInput:SendMouseButtonEvent(x,y,button,down)
+    if inputBlocked then error("mock executor blocked input") end
+    table.insert(self.events,{x=x,y=y,down=down})
+end
+gameGui={MenuIsOpen=false}
+local services={Players=players,RunService=run,UserInputService=input,HttpService=http,
+    TeleportService=teleport,VirtualInputManager=virtualInput,GuiService=gameGui}
 game={PlaceId=123,GameId=456,JobId="current"}
 function game:GetService(k) return assert(services[k],k) end
 function game:HttpGet() return "servers" end
@@ -149,7 +156,11 @@ function byText(value)
     error("Missing text: "..value)
 end
 function rowButton(name)
-    local parent=byText(name).Parent
+    local heading
+    for _,o in ipairs(objects) do
+        if not o._destroyed and o.ClassName=="TextLabel" and o.Text==name then heading=o break end
+    end
+    local parent=(heading or byText(name)).Parent
     for _,o in ipairs(objects) do if not o._destroyed and o.Parent==parent and o:IsA("TextButton") then return o end end
     error("No button: "..name)
 end
@@ -274,11 +285,67 @@ function runUniversalTests(api)
     char,hum,root=spawnCharacter() tick() assert(hum.WalkSpeed==9999)
     byText("ย่อ").Activated:Fire() assert(not panel.Visible and byText("เมนู").Visible)
     byText("เมนู").Activated:Fire() assert(panel.Visible and not byText("เมนู").Visible)
+    assert(not api.SetFeature("autoclick",true),"clicking enabled without target")
+    local pointCapture=byText("แตะจุดที่ต้องการคลิกอัตโนมัติ\nการแตะครั้งนี้ใช้ตั้งจุดเท่านั้น")
+    local function pick(x,y)
+        rowButton("เลือกจุดคลิก").Activated:Fire()
+        local tap={UserInputType=Enum.UserInputType.Touch,Position=Vector3.new(x,y,0)}
+        pointCapture.InputBegan:Fire(tap)
+        input.InputEnded:Fire(tap)
+    end
+    local function clickTick() clock=clock+1 tick() end
+    pick(320,180)
+    assert(api.SetFeature("autoclick",true))
+    assert(rowButton("แตะเพื่อย้ายตำแหน่ง").Text=="ปิด")
+    assert(not api.SetFeature("tapTeleport",true))
+    clickTick() assert(#virtualInput.events==0,"clicked through open panel")
+    byText("ย่อ").Activated:Fire()
+    clickTick()
+    assert(#virtualInput.events==2)
+    assert(virtualInput.events[1].down and not virtualInput.events[2].down)
+    assert(virtualInput.events[1].x==320 and virtualInput.events[1].y==180)
+    run.Heartbeat:Fire() assert(#virtualInput.events==2,"click burst")
+    focusedTextBox={} clickTick() assert(#virtualInput.events==2)
+    focusedTextBox=nil
+    gameGui.MenuIsOpen=true clickTick() assert(#virtualInput.events==2)
+    gameGui.MenuIsOpen=false
+    input.WindowFocusReleased:Fire() clickTick() assert(#virtualInput.events==2)
+    input.WindowFocused:Fire() clickTick() assert(#virtualInput.events==4)
+    hitGUI={byText("หยุด\nคลิก")} clickTick() assert(#virtualInput.events==4)
+    hitGUI=nil
+    byText("เมนู").Activated:Fire()
+    numeric("ความถี่การคลิก").Text="1000" numeric("ความถี่การคลิก").FocusLost:Fire()
+    assert(numeric("ความถี่การคลิก").Text=="30")
+    rowButton("โหมดการคลิก").Activated:Fire()
+    assert(rowButton("โหมดการคลิก").Text=="กดค้าง")
+    rowButton("บันทึกการตั้งค่า").Activated:Fire()
+    pick(100,100)
+    rowButton("โหลดการตั้งค่า").Activated:Fire()
+    byText("ย่อ").Activated:Fire()
+    clickTick() assert(#virtualInput.events==4,"hold mode clicked without holding")
+    local holding={UserInputType=Enum.UserInputType.Touch,Position=Vector3.new()}
+    byText("กดค้าง\nคลิก").InputBegan:Fire(holding)
+    clickTick() assert(#virtualInput.events==6)
+    assert(virtualInput.events[5].x==320 and virtualInput.events[5].y==180,"saved point not restored")
+    input.InputEnded:Fire(holding)
+    clickTick() assert(#virtualInput.events==6,"clicking continued after release")
+    inputBlocked=true
+    byText("กดค้าง\nคลิก").InputBegan:Fire(holding)
+    clickTick() assert(rowButton("ออโต้คลิก").Text=="ปิด","input block: "..rowButton("ออโต้คลิก").Text.." events "..#virtualInput.events)
+    inputBlocked=false
+    assert(api.SetFeature("autoclick",true))
+    viewport=Vector2.new(600,400)
+    screen:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+    assert(rowButton("ออโต้คลิก").Text=="ปิด","resize did not disable clicker")
+    assert(not api.SetFeature("autoclick",true),"old point reused after resize")
+    pick(300,200)
+    assert(api.SetFeature("autoclick",true))
     api.Destroy() api.Destroy()
     assert(hum.WalkSpeed==16 and root.CanCollide and environment.UniversalHub==nil)
     assert(activeConnections()==0,"leaked event listeners")
     print("PASS: movement toggles, jump modes, flight/hover exclusivity, air platform, noclip restore")
     print("PASS: waypoint roundtrip, touch teleport, settings bounds/load/bad JSON, ESP cleanup")
     print("PASS: rejoin/hop requests, respawn, tabs/layout at five viewports, minimize/unload")
+    print("PASS: autoclick target, rate cap, press/release, saved point, hold mode, menu/text/focus pause, input error, resize and cleanup")
 end
 
