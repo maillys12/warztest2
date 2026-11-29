@@ -8,12 +8,12 @@ local LP=assert(Players.LocalPlayer,"ต้องเรียกจากฝั�
 local env=(getgenv and getgenv()) or _G
 if env.UniversalHub and env.UniversalHub.Destroy then env.UniversalHub.Destroy() end
 if env.WarZTest and env.WarZTest.Destroy then env.WarZTest.Destroy() end
-local VERSION="3.2.2"
+local VERSION="3.2.3"
 local buildInfo=env.UniversalHubBuildInfo
 if type(buildInfo)~="table" or buildInfo.Version~=VERSION then buildInfo=nil end
 local registry=env.UniversalHubRegistry or {Places={},Universes={}}
 local extension=(registry.Places or {})[game.PlaceId] or (registry.Universes or {})[game.GameId]
-local config={speed=32,jump=85,flySpeed=45,espDistance=1000,espScale=1.2,teamCheck=true,
+local config={speed=32,jump=85,flySpeed=45,espDistance=1000,espScale=1,espLayoutVersion=2,teamCheck=true,
     names=true,health=true,distance=true,espColor=1,buttonScale=1,
     waypoints={},slot=1,panelX=.5,panelY=.5,menuX=.04,menuY=.5,upX=.9,upY=.32,downX=.9,downY=.44,
     clickCPS=5,clickMode=1,clickReady=false,clickPointX=.5,clickPointY=.5,
@@ -79,6 +79,11 @@ local function loadSettings(silent)
     end
     for _,k in ipairs({"teamCheck","names","health","distance","clickReady","clickMarker","rejoinFallback"}) do
         if type(data.settings[k])=="boolean" then config[k]=data.settings[k] end
+    end
+    -- Convert saved large-layout scale once; saving writes espLayoutVersion=2.
+    if data.settings.espLayoutVersion~=2 and finite(data.settings.espScale) then
+        config.espScale=math.floor(math.clamp(data.settings.espScale/1.2,
+            bounds.espScale[1],bounds.espScale[2])*100+.5)/100
     end
     config.waypoints={}
     if type(data.settings.waypoints)=="table" then
@@ -793,20 +798,20 @@ local function updateESP()
                 if markers[p] and markers[p].character~=char then removeMarker(p) end
                 if not markers[p] then
                     local h=new("Highlight",{Adornee=char,FillTransparency=.8,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop},gui)
-                    local tag=new("BillboardGui",{Adornee=root,Size=UDim2.fromOffset(300,112),
+                    local tag=new("BillboardGui",{Adornee=root,Size=UDim2.fromOffset(190,86),
                         StudsOffset=Vector3.new(0,4.5,0),AlwaysOnTop=true,LightInfluence=0},gui)
                     local plate=new("Frame",{Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.fromRGB(9,14,23),
                         BackgroundTransparency=.12,BorderSizePixel=0},tag)
-                    round(plate,12)
+                    round(plate,8)
                     local border=new("UIStroke",{Color=C.accent,Transparency=.25,Thickness=1},plate)
-                    local name=text("",plate,UDim2.new(1,-20,0,40),UDim2.fromOffset(10,4),24)
+                    local name=text("",plate,UDim2.new(1,-20,0,26),UDim2.fromOffset(10,3),18)
                     name.Name="ESPPlayerName"
                     name.Font=Enum.Font.SourceSansBold name.TextXAlignment=Enum.TextXAlignment.Center
                     name.TextWrapped=false name.TextTruncate=Enum.TextTruncate.AtEnd
-                    local stats=text("",plate,UDim2.new(1,-20,0,32),UDim2.fromOffset(10,44),21)
+                    local stats=text("",plate,UDim2.new(1,-20,0,38),UDim2.fromOffset(10,30),15)
                     stats.Name="ESPPlayerStats"
                     stats.TextXAlignment=Enum.TextXAlignment.Center stats.TextWrapped=false
-                    local bar=new("Frame",{Size=UDim2.new(1,-24,0,8),Position=UDim2.fromOffset(12,92),
+                    local bar=new("Frame",{Size=UDim2.new(1,-24,0,5),Position=UDim2.fromOffset(12,70),
                         BackgroundColor3=Color3.fromRGB(51,61,77),BorderSizePixel=0},plate)
                     round(bar,4)
                     local fill=new("Frame",{Name="ESPHealthFill",Size=UDim2.fromScale(1,1),
@@ -817,19 +822,19 @@ local function updateESP()
                 local m=markers[p]
                 m.highlight.FillColor=palette[config.espColor] m.highlight.OutlineColor=palette[config.espColor]
                 local scale=config.espScale
-                local nameHeight=config.names and 34 or 0
+                local nameHeight=config.names and 26 or 0
                 local showStats=config.health or config.distance
-                local statsHeight=showStats and ((config.health and config.distance) and 50 or 28) or 0
-                local height=12+nameHeight+statsHeight+(config.health and 16 or 0)
-                local width=math.min(260*scale,math.max(1,camera.ViewportSize.X-20))
+                local statsHeight=showStats and ((config.health and config.distance) and 38 or 22) or 0
+                local height=10+nameHeight+statsHeight+(config.health and 12 or 0)
+                local width=math.min(190*scale,math.max(1,camera.ViewportSize.X-20))
                 m.tag.Size=UDim2.fromOffset(width,height*scale)
                 m.tag.Enabled=config.names or showStats
                 m.name.Visible=config.names m.name.Text=p.DisplayName
-                m.name.TextSize=math.floor(20*scale)
-                m.name.Size=UDim2.new(1,-20,0,34*scale)
-                m.name.Position=UDim2.fromOffset(10,4*scale)
-                m.stats.Visible=showStats m.stats.TextSize=math.floor(18*scale)
-                m.stats.Position=UDim2.fromOffset(10,(6+nameHeight)*scale)
+                m.name.TextSize=math.floor(18*scale)
+                m.name.Size=UDim2.new(1,-20,0,26*scale)
+                m.name.Position=UDim2.fromOffset(10,3*scale)
+                m.stats.Visible=showStats m.stats.TextSize=math.floor(15*scale)
+                m.stats.Position=UDim2.fromOffset(10,(4+nameHeight)*scale)
                 m.stats.Size=UDim2.new(1,-20,0,statsHeight*scale)
                 local values={}
                 local maximum=math.max(hum.MaxHealth or 100,1)
@@ -837,8 +842,8 @@ local function updateESP()
                 if config.distance then table.insert(values,"ระยะ "..math.floor(distance).." สตัด") end
                 m.stats.Text=table.concat(values,"\n")
                 m.bar.Visible=config.health
-                m.bar.Position=UDim2.fromOffset(12,(8+nameHeight+statsHeight)*scale)
-                m.bar.Size=UDim2.new(1,-24,0,7*scale)
+                m.bar.Position=UDim2.fromOffset(12,(6+nameHeight+statsHeight)*scale)
+                m.bar.Size=UDim2.new(1,-24,0,5*scale)
                 local ratio=math.clamp(hum.Health/maximum,0,1)
                 m.fill.Size=UDim2.fromScale(ratio,1)
                 m.fill.BackgroundColor3=ratio<=.3 and Color3.fromRGB(255,100,116)
@@ -1014,7 +1019,7 @@ action("settings","ข้อมูลสคริปต์และแมพ","�
         "\nรหัสไฟล์: "..(buildInfo and buildInfo.Commit or "เรียกไฟล์หลักโดยตรง")..
         "\nเวลาโหลด: "..(buildInfo and buildInfo.LoadedAt or "ไม่ได้ตรวจผ่าน Loader ล่าสุด")..
         "\nบันทึกไฟล์: "..(folderCap and "พร้อมใช้" or "หน่วยความจำชั่วคราว")..
-        "\nอัปเดต: เป้าคลิกลากได้และแสดงเหตุผลเมื่อพักคลิก"
+        "\nอัปเดต: ย่อป้ายผู้เล่นและแปลงขนาดที่บันทึกไว้"
     overlay.Visible=true
 end)
 local api={}
@@ -1119,6 +1124,7 @@ if extension and type(extension.Start)=="function" then
     if not ok then notify("โมดูลแมพผิดพลาด: "..tostring(err)) end
 end
 return api
+
 
 
 
