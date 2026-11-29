@@ -239,6 +239,18 @@ function runUniversalTests(api)
     api.SetFeature("jump",true) tick() assert(hum.JumpPower==85)
     hum.UseJumpPower=false tick() assert(hum.JumpHeight>7.2)
     api.SetFeature("jump",false) assert(hum.JumpHeight==7.2 and hum.JumpPower==50)
+    numeric("พลังการกระโดด").Text="5000" numeric("พลังการกระโดด").FocusLost:Fire()
+    hum.UseJumpPower=true
+    api.SetFeature("jump",true) tick() assert(hum.JumpPower==5000)
+    hum.UseJumpPower=false tick() assert(hum.JumpHeight>60000)
+    for _,invalid in ipairs({"1e100","1e309","nan","inf"}) do
+        numeric("พลังการกระโดด").Text=invalid numeric("พลังการกระโดด").FocusLost:Fire()
+        assert(numeric("พลังการกระโดด").Text=="5000")
+    end
+    numeric("พลังการกระโดด").Text="1e30" numeric("พลังการกระโดด").FocusLost:Fire()
+    tick() assert(hum.JumpHeight<=3.402823e38 and hum.JumpHeight<math.huge)
+    api.SetFeature("jump",false) assert(hum.JumpPower==50 and hum.JumpHeight==7.2)
+    numeric("พลังการกระโดด").Text="85" numeric("พลังการกระโดด").FocusLost:Fire()
     api.SetFeature("infiniteJump",true) input.JumpRequest:Fire()
     assert(hum.LastState==Enum.HumanoidStateType.Jumping)
     api.SetFeature("noclip",true) tick() assert(not root.CanCollide)
@@ -247,6 +259,15 @@ function runUniversalTests(api)
     local velocity
     for _,o in ipairs(objects) do if o.ClassName=="LinearVelocity" and not o._destroyed then velocity=o end end
     assert(velocity and velocity.VectorVelocity.Magnitude>0 and not hum.AutoRotate)
+    numeric("ความเร็วบิน").Text="5000" numeric("ความเร็วบิน").FocusLost:Fire()
+    tick() assert(math.abs(velocity.VectorVelocity.Magnitude-5000)<.01)
+    for _,invalid in ipairs({"1e100","1e309","nan","inf"}) do
+        numeric("ความเร็วบิน").Text=invalid numeric("ความเร็วบิน").FocusLost:Fire()
+        assert(numeric("ความเร็วบิน").Text=="5000")
+    end
+    numeric("ความเร็วบิน").Text="0" numeric("ความเร็วบิน").FocusLost:Fire()
+    tick() assert(velocity.VectorVelocity.Magnitude==0)
+    numeric("ความเร็วบิน").Text="45" numeric("ความเร็วบิน").FocusLost:Fire()
     local touchUp={UserInputType=Enum.UserInputType.Touch,Position=Vector3.new()}
     byText("ขึ้น").InputBegan:Fire(touchUp) tick() assert(velocity.VectorVelocity.Y>0)
     input.InputEnded:Fire(touchUp) tick() assert(velocity.VectorVelocity.Y==0)
