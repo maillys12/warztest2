@@ -8,7 +8,9 @@ local LP=assert(Players.LocalPlayer,"ต้องเรียกจากฝั�
 local env=(getgenv and getgenv()) or _G
 if env.UniversalHub and env.UniversalHub.Destroy then env.UniversalHub.Destroy() end
 if env.WarZTest and env.WarZTest.Destroy then env.WarZTest.Destroy() end
-local VERSION="3.1.2"
+local VERSION="3.1.3"
+local buildInfo=env.UniversalHubBuildInfo
+if type(buildInfo)~="table" or buildInfo.Version~=VERSION then buildInfo=nil end
 local registry=env.UniversalHubRegistry or {Places={},Universes={}}
 local extension=(registry.Places or {})[game.PlaceId] or (registry.Universes or {})[game.GameId]
 local config={speed=32,jump=85,flySpeed=45,espDistance=1000,teamCheck=true,
@@ -609,8 +611,10 @@ end)
 action("settings","ข้อมูลสคริปต์และแมพ","ดูรุ่น หมายเลขแมพ และความสามารถตัวรัน","info","ดู",function()
     logText.Text="ยูนิเวอร์แซล ฮับ รุ่น "..VERSION.."\nแมพ: "..game.PlaceId.."\nจักรวาล: "..game.GameId..
         "\nโมดูล: "..(extension and tostring(extension.Name or "เฉพาะแมพ") or "ฐานทั่วไป")..
+        "\nรหัสไฟล์: "..(buildInfo and buildInfo.Commit or "เรียกไฟล์หลักโดยตรง")..
+        "\nเวลาโหลด: "..(buildInfo and buildInfo.LoadedAt or "ไม่ได้ตรวจผ่าน Loader ล่าสุด")..
         "\nบันทึกไฟล์: "..(folderCap and "พร้อมใช้" or "หน่วยความจำชั่วคราว")..
-        "\nอัปเดต: ปลดเพดานวิ่งเร็ว 150 และตรวจค่าตัวเลข"
+        "\nอัปเดต: ตรวจ commit ล่าสุดเมื่อเรียกผ่าน Loader"
     overlay.Visible=true
 end)
 local api={}
