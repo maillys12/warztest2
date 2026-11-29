@@ -28,7 +28,7 @@ environment.UniversalHubRegistry={
     api.Track(input.JumpRequest:Connect(function() moduleJumps=moduleJumps+1 end))
     api.OnCleanup(function() moduleStops=moduleStops+1 end)
   end},
-  [789]={Name="Other ready",Version="1.0",Start=function() otherStarted=true end},
+  [789]={Name="Other ready",UniverseId=987,Version="1.0",Start=function() otherStarted=true end},
   [222]={Name="Not ready",Status="development",Start=function() error("must not start") end}
  },
  Universes={[999]={Name="No place id",Start=function() otherStarted=true end}}
@@ -37,6 +37,23 @@ environment.UniversalHubRegistry={
 run('app=(function()\n'+source+'\nend)()');
 run(`
 assert(moduleStarts==0)
+for _,o in ipairs(objects) do
+ assert(not (o.Name=="MapCard_place:222" and not o._destroyed),"development map listed as ready")
+end
+assert(byName("MapImage_place:123").Image=="rbxthumb://type=GameIcon&id=456&w=150&h=150")
+assert(byName("MapImage_place:789").Image=="rbxthumb://type=GameIcon&id=987&w=150&h=150")
+byName("FavoriteMap_place:123").Activated:Fire()
+byName("MapFilter_favorites").Activated:Fire()
+assert(byName("MapCard_place:123"))
+byName("FavoriteMap_place:123").Activated:Fire()
+assert(byName("MapEmptyState").Visible)
+byName("MapFilter_all").Activated:Fire()
+local search=byName("MapSearch")
+search.Text="no matching map" search:GetPropertyChangedSignal("Text"):Fire()
+assert(byName("MapEmptyState").Visible)
+search.Text="other" search:GetPropertyChangedSignal("Text"):Fire()
+assert(byName("MapCard_place:789") and not byName("MapEmptyState").Visible)
+search.Text="" search:GetPropertyChangedSignal("Text"):Fire()
 local before=#teleport.calls
 byName("OpenMap_place:789").Activated:Fire()
 assert(byName("MapDetails").Visible and #teleport.calls==before and not otherStarted)
@@ -53,6 +70,9 @@ assert(app.SetFeature("game.test",true) and featureEnabled)
 input.JumpRequest:Fire(); assert(moduleJumps==1)
 app.ShowSelector()
 assert(moduleStops==1 and not featureEnabled)
+byName("MapFilter_recent").Activated:Fire()
+assert(byName("MapCard_place:123"))
+byName("MapFilter_all").Activated:Fire()
 input.JumpRequest:Fire(); assert(moduleJumps==1,"module event leaked after return")
 assert(app.OpenCurrentMap() and moduleStarts==2)
 app.ShowSelector(); assert(moduleStops==2)
