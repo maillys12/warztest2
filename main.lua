@@ -1,4 +1,4 @@
--- Universal Hub 3.5.0 | Shared foundation and three bundled 2026 map adapters.
+-- Universal Hub 3.6.0 | Shared foundation and four bundled 2026 map adapters.
 local Players=game:GetService("Players")
 local Run=game:GetService("RunService")
 local Input=game:GetService("UserInputService")
@@ -8,7 +8,7 @@ local LP=assert(Players.LocalPlayer,"ต้องเรียกจากฝั�
 local env=(getgenv and getgenv()) or _G
 if env.UniversalHub and env.UniversalHub.Destroy then env.UniversalHub.Destroy() end
 if env.WarZTest and env.WarZTest.Destroy then env.WarZTest.Destroy() end
-local VERSION="3.5.0"
+local VERSION="3.6.0"
 local buildInfo=env.UniversalHubBuildInfo
 if type(buildInfo)~="table" or buildInfo.Version~=VERSION then buildInfo=nil end
 -- Built-in adapters: upstream source references and changes in THIRD_PARTY.md.
@@ -4364,17 +4364,921 @@ end)
 return {Config=Config}
 
 end
+builtInMaps.blade=function(hub)
+-- Timing engine adapted from ff0l/roblox-scripts at 5da51a506772307cd97eecc342d2ca7b558928c3.
+-- Compact threat/speed/ETA display is an original hub implementation informed by MinkBall's feature layout.
+local Players=game:GetService("Players")
+local UserInputService=game:GetService("UserInputService")
+local RunService=game:GetService("RunService")
+local Workspace=game:GetService("Workspace")
+local ReplicatedStorage=game:GetService("ReplicatedStorage")
+local LocalPlayer=Players.LocalPlayer
+local FONT=Enum.Font.SourceSans
+local FONT_BOLD=Enum.Font.SourceSansSemibold
+local T={text=Color3.fromRGB(235,240,248),muted=Color3.fromRGB(154,166,185),close=Color3.fromRGB(255,95,105),ready=Color3.fromRGB(80,210,160)}
+local function new(class,props)
+    local o=Instance.new(class) for k,v in pairs(props or {}) do o[k]=v end return o
+end
+local function round(n,d)
+    if type(n)~="number" or n==math.huge or n==-math.huge then return n end
+    local m=10^(d or 2) return math.floor(n*m+.5)/m
+end
+local Core={running=true}
+local Log={last={},rows={},firedAt=0,shouldAt=0}
+function Log.write(event,data)
+    table.insert(Log.rows,string.format("%.2f • %s",os.clock(),event))
+    if #Log.rows>80 then table.remove(Log.rows,1) end
+end
+function Log.once(key,gap,event,data)
+    local now=os.clock() if Log.last[key] and now-Log.last[key]<gap then return end
+    Log.last[key]=now Log.write(event,data)
+end
+function Log.snapshot(info,plan,extra) return extra or {} end
+local overlayUI={}
+local autoControl
+local transport="อัตโนมัติ"
+local selectedSender
+local inputLabel="ยังไม่ได้ตรวจ"
+local requests=0
+local stopped=false
+local inputEnv=(getgenv and getgenv()) or _G
+local directInput={mouse1click=mouse1click,mouse1press=mouse1press,mouse1release=mouse1release}
+local function capability(name)
+    local fn=inputEnv[name] or directInput[name] or _G[name]
+    if type(fn)=="function" then return fn end
+end
+local function chooseSender()
+    local click=capability("mouse1click")
+    local down,up=capability("mouse1press"),capability("mouse1release")
+    local ok,vim=pcall(function() return game:GetService("VirtualInputManager") end)
+    local function keySender()
+        local success,err=pcall(function() return vim:SendKeyEvent(true,Enum.KeyCode.F,false,game) end)
+        local released,releaseErr=pcall(function() return vim:SendKeyEvent(false,Enum.KeyCode.F,false,game) end)
+        if not success or not released or err==false or releaseErr==false then error(tostring(err or releaseErr)) end
+    end
+    if transport~="คลิกของตัวรัน" and ok and vim then
+        local allowed,result=pcall(function() return vim:SendKeyEvent(false,Enum.KeyCode.F,false,game) end)
+        if allowed and result~=false then return keySender,"ปุ่ม F ผ่านตัวรัน" end
+        if transport=="ปุ่ม F" then return nil,"ตัวรันไม่อนุญาตการส่งปุ่ม F" end
+    end
+    if transport~="ปุ่ม F" then
+        if click then return function() local result=click(); if result==false then error("ตัวรันปฏิเสธการคลิก") end end,"คลิกของตัวรัน" end
+        if down and up then return function()
+            local pressed,result=pcall(down) local released,releaseResult=pcall(up)
+            if not pressed or not released or result==false or releaseResult==false then error("ส่งคลิกไม่สำเร็จ") end
+        end,"กดและปล่อยคลิกของตัวรัน" end
+    end
+    return nil,"ตัวรันไม่มีวิธีส่งอินพุตที่เลือก"
+end
+local function sendParry()
+    if stopped then return false,"โมดูลปิดแล้ว" end
+    if not selectedSender then selectedSender,inputLabel=chooseSender() end
+    if not selectedSender then return false,inputLabel end
+    local ok,err=pcall(selectedSender)
+    if not ok then inputLabel="ส่งไม่ได้: "..tostring(err) selectedSender=nil return false,inputLabel end
+    requests=requests+1
+    return true
+end
+local Config = {
+	autoParry = false,
+	spam = false,
+	humanize = true,
+	abilityEsp = false,
+	parryWindow = 0.38,
+	minSpeed = 5,
+	cooldown = 0.08,
+	clashCooldown = 0.05,
+	clashRange = 36,
+	clashSpeed = 40,
+	maxReach = 40,
+	minSafeEta = 0.12,
+	preciseSpeed = 80,
+	preciseEta = 0.12,
+	contactR = 6,
+	maxFireDist = 26,
+	rescueLead = 0.08,
+	rescueGap = 0.08,
+	spamLead = 0.16,
+}
+local Parry = {
+	lastParry = 0,
+	parrying = false,
+	lastSuccess = 0,
+	plans = {},
+	prevPos = {},
+	prevClock = {},
+	lastDist = {},
+	prevY = {},
+	samples = {},
+	ep = nil,
+	gateLogAt = 0,
+}
+local function isCombatReady()
+	local character = LocalPlayer.Character
+	if not character then
+		return false, "no_character"
+	end
+	if not character:FindFirstChild("HumanoidRootPart") then
+		return false, "no_hrp"
+	end
+	local parent = character.Parent
+	if parent and parent.Name == "Dead" then
+		return false, "dead"
+	end
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if humanoid and humanoid.Health <= 0 then
+		return false, "no_health"
+	end
+	return true
+end
+local function getRoot()
+	local character = LocalPlayer.Character
+	return character and character:FindFirstChild("HumanoidRootPart")
+end
+local function nearestEnemyDist(root)
+	local alive = Workspace:FindFirstChild("Alive")
+	if not alive then
+		return math.huge
+	end
+	local mine = LocalPlayer.Character
+	local best = math.huge
+	for _, character in ipairs(alive:GetChildren()) do
+		if character ~= mine then
+			local other = character:FindFirstChild("HumanoidRootPart")
+			if other then
+				local dist = (other.Position - root.Position).Magnitude
+				if dist < best then
+					best = dist
+				end
+			end
+		end
+	end
+	return best
+end
+local function randRange(a, b)
+	return a + math.random() * (b - a)
+end
+local function wantPrecise(speed)
+	return (not Config.humanize) or speed >= Config.preciseSpeed
+end
+local function planFor(ball, speed)
+	local existing = Parry.plans[ball]
+	local precise = wantPrecise(speed)
+	if existing then
+		if precise and not existing.precise then
+			existing.precise = true
+			existing.react = 0
+			existing.hold = 0
+			existing.fireEta = Config.preciseEta
+			existing.minSafe = Config.preciseEta
+		end
+		return existing
+	end
+	if precise then
+		local plan = {
+			noticedAt = os.clock(),
+			react = 0,
+			fireEta = Config.preciseEta,
+			hold = 0,
+			minSafe = Config.preciseEta,
+			precise = true,
+		}
+		Parry.plans[ball] = plan
+		return plan
+	end
+	local minSafe = Config.minSafeEta
+	if speed > 180 then
+		minSafe = minSafe + 0.05
+	elseif speed > 120 then
+		minSafe = minSafe + 0.03
+	end
+	local plan = {
+		noticedAt = os.clock(),
+		react = randRange(0.02, 0.08),
+		fireEta = randRange(minSafe + 0.02, 0.16),
+		hold = randRange(0.03, 0.07),
+		minSafe = minSafe,
+		precise = false,
+	}
+	if plan.fireEta < plan.minSafe then
+		plan.fireEta = plan.minSafe + 0.03
+	end
+	Parry.plans[ball] = plan
+	return plan
+end
+local function forgetStalePlans(aliveBalls)
+	for ball in pairs(Parry.plans) do
+		if not ball.Parent or not aliveBalls[ball] then
+			Parry.plans[ball] = nil
+			Parry.prevPos[ball] = nil
+			Parry.prevClock[ball] = nil
+			Parry.lastDist[ball] = nil
+			Parry.prevY[ball] = nil
+			Parry.samples[ball] = nil
+		end
+	end
+end
+local function getBallBody(ball)
+	if ball:IsA("BasePart") then
+		return ball
+	end
+	local body = ball:FindFirstChild("Body")
+	if body and body:IsA("BasePart") then
+		return body
+	end
+	return ball:FindFirstChildWhichIsA("BasePart")
+end
+local function isRealBall(ball)
+	return ball:GetAttribute("realBall") == true
+end
+local AbilitiesMod
+local Overlay = {
+	labels = {},
+}
+local function fmtNum(n)
+	if type(n) ~= "number" or n ~= n then
+		return "—"
+	end
+	return tostring(math.floor(n + 0.5))
+end
+local function pickRealBall()
+	local folder = Workspace:FindFirstChild("Balls")
+	if not folder then
+		return nil
+	end
+	for _, ball in ipairs(folder:GetChildren()) do
+		if isRealBall(ball) then
+			return ball
+		end
+	end
+	return nil
+end
+function Overlay.updateStats()
+	local labels = overlayUI.stats
+	if not labels then
+		return
+	end
+	local ball = pickRealBall()
+	if not ball then
+		labels.vel.Text = "—"
+		labels.target.Text = "—"
+		return
+	end
+	local body = getBallBody(ball)
+	local phys = body and body.AssemblyLinearVelocity.Magnitude or 0
+	local attr = ball:GetAttribute("CurrentSpeed")
+	local vel = (type(attr) == "number" and attr > phys) and attr or phys
+	local target = ball:GetAttribute("target")
+	if type(target) ~= "string" or target == "" then
+		target = "—"
+	elseif target == LocalPlayer.Name then
+		target = "คุณ"
+	end
+	labels.vel.Text = fmtNum(vel)
+	labels.target.Text = target
+end
+local function attrString(inst, name)
+	if not inst then
+		return nil
+	end
+	local value = inst:GetAttribute(name)
+	if type(value) == "string" and value ~= "" then
+		return value
+	end
+	return nil
+end
+local function remainingFrom(cd)
+	if type(cd) == "number" then
+		return math.max(0, cd)
+	end
+	if type(cd) ~= "table" then
+		return nil
+	end
+	for _, key in ipairs({ "remaining", "timeLeft", "left", "cooldown" }) do
+		if type(cd[key]) == "number" then
+			return math.max(0, cd[key])
+		end
+	end
+	local now = workspace:GetServerTimeNow()
+	for _, key in ipairs({ "endsAt", "endTime", "EndTime" }) do
+		if type(cd[key]) == "number" then
+			local value = cd[key]
+			if value > 1e9 then
+				return math.max(0, value - now)
+			end
+			return math.max(0, value)
+		end
+	end
+	if type(cd.usesRemaining) == "number" then
+		return cd.usesRemaining <= 0 and 0.01 or 0
+	end
+	return nil
+end
+local function readAbility(player, character)
+	local name = attrString(player, "CurrentlyEquippedAbility")
+		or attrString(character, "CurrentlyEquippedAbility")
+	if not name and AbilitiesMod and character and type(AbilitiesMod.getCharacterAbility) == "function" then
+		local ok, ability = pcall(AbilitiesMod.getCharacterAbility, character)
+		if ok and ability then
+			if type(ability) == "string" then
+				name = ability
+			elseif typeof(ability) == "Instance" then
+				name = ability.Name
+			elseif type(ability) == "table" then
+				name = ability.Name or ability.name
+			end
+		end
+	end
+	local second = attrString(player, "CurrentlyEquippedSecondAbility")
+		or attrString(character, "CurrentlyEquippedSecondAbility")
+	return name, second
+end
+local function readCooldown(player, character)
+	if AbilitiesMod and character and type(AbilitiesMod.getCooldown) == "function" then
+		local ok, cd = pcall(AbilitiesMod.getCooldown, character)
+		if ok then
+			local left = remainingFrom(cd)
+			if left ~= nil then
+				return left
+			end
+		end
+	end
+	if character and character:GetAttribute("AbilityActive") == true then
+		return 0.01
+	end
+	local endTime = character and character:GetAttribute("AbilityBlockEndTime")
+	if type(endTime) == "number" then
+		return math.max(0, endTime - workspace:GetServerTimeNow())
+	end
+	local name = attrString(player, "CurrentlyEquippedAbility") or attrString(character, "CurrentlyEquippedAbility")
+	if name and character then
+		local stamped = character:GetAttribute(name .. "Cooldown") or player:GetAttribute(name .. "Cooldown")
+		if type(stamped) == "number" then
+			if stamped > 1e8 then
+				return math.max(0, stamped - workspace:GetServerTimeNow())
+			end
+			if stamped > 1 and stamped < 120 then
+				return stamped
+			end
+		end
+	end
+	return 0
+end
+local function destroyPack(pack)
+	if not pack then
+		return
+	end
+	pcall(function()
+		if pack.top then
+			pack.top:Destroy()
+		end
+		if pack.bottom then
+			pack.bottom:Destroy()
+		end
+	end)
+end
+function Overlay.clearEsp()
+	for _, pack in pairs(Overlay.labels) do
+		destroyPack(pack)
+	end
+	Overlay.labels = {}
+end
+local function makeLabel(offsetY, name, size)
+	local gui = overlayUI.gui
+	if not gui then
+		return nil
+	end
+	local bill = new("BillboardGui", {
+		Name = name,
+		AlwaysOnTop = true,
+		Size = UDim2.fromOffset(160, 20),
+		StudsOffset = Vector3.new(0, offsetY, 0),
+		MaxDistance = 220,
+		LightInfluence = 0,
+		ResetOnSpawn = false,
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+		Parent = gui,
+	})
+	local text = new("TextLabel", {
+		BackgroundTransparency = 1,
+		Size = UDim2.fromScale(1, 1),
+		Font = size == "title" and FONT_BOLD or FONT,
+		TextSize = size == "title" and 13 or 12,
+		TextColor3 = T.text,
+		TextStrokeColor3 = Color3.fromRGB(16, 16, 18),
+		TextStrokeTransparency = 0.35,
+		Text = "—",
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 1,
+		Parent = bill,
+	})
+	return bill, text
+end
+local function makeEsp()
+	local top, topText = makeLabel(3.2, "BB_ESP_Top", "title")
+	local bottom, bottomText = makeLabel(-2.4, "BB_ESP_Bottom", "meta")
+	if not top or not bottom then
+		if top then
+			top:Destroy()
+		end
+		if bottom then
+			bottom:Destroy()
+		end
+		return nil
+	end
+	return {
+		top = top,
+		bottom = bottom,
+		topText = topText,
+		bottomText = bottomText,
+	}
+end
+function Overlay.updateEsp()
+	if not Config.abilityEsp or not overlayUI.gui then
+		if next(Overlay.labels) then
+			Overlay.clearEsp()
+		end
+		return
+	end
+	local alive = Workspace:FindFirstChild("Alive")
+	local seen = {}
+	if alive then
+		for _, character in ipairs(alive:GetChildren()) do
+			if character ~= LocalPlayer.Character then
+				local root = character:FindFirstChild("HumanoidRootPart")
+				local player = Players:GetPlayerFromCharacter(character)
+				if root and player then
+					seen[character] = true
+					local pack = Overlay.labels[character]
+					if not pack or not pack.top or not pack.top.Parent then
+						destroyPack(pack)
+						pack = makeEsp()
+						Overlay.labels[character] = pack
+					end
+					if pack then
+						pack.top.Adornee = root
+						pack.bottom.Adornee = root
+						local name, second = readAbility(player, character)
+						local left = readCooldown(player, character)
+						if name and second then
+							name = name .. "  ·  " .. second
+						end
+						pack.topText.Text = name or "—"
+						pack.topText.TextColor3 = name and T.text or T.muted
+						if type(left) == "number" and left > 0.05 then
+							pack.bottomText.Text = string.format("%.1fs", left)
+							pack.bottomText.TextColor3 = T.close
+						else
+							pack.bottomText.Text = "พร้อม"
+							pack.bottomText.TextColor3 = T.ready
+						end
+					end
+				end
+			end
+		end
+	end
+	for character, pack in pairs(Overlay.labels) do
+		if not seen[character] then
+			destroyPack(pack)
+			Overlay.labels[character] = nil
+		end
+	end
+end
+function Overlay.step()
+	Overlay.updateStats()
+	Overlay.updateEsp()
+end
+local function isTargetingUs(ball)
+	if (ball:GetAttribute("target") == LocalPlayer.Name or tostring(ball:GetAttribute("target")) == tostring(LocalPlayer.UserId)) then
+		return true
+	end
+	local whitelist = ball:FindFirstChild("CollisionWhitelist")
+	return whitelist ~= nil
+		and whitelist:IsA("ObjectValue")
+		and whitelist.Value == LocalPlayer.Character
+end
+local function pushSample(ball, pos, now)
+	local ring = Parry.samples[ball]
+	if not ring then
+		ring = {}
+		Parry.samples[ball] = ring
+	end
+	local last = ring[#ring]
+	if last and (pos - last.pos).Magnitude > 25 then
+		ring = {}
+		Parry.samples[ball] = ring
+	end
+	table.insert(ring, { pos = pos, t = now })
+	while #ring > 4 do
+		table.remove(ring, 1)
+	end
+	return ring
+end
+local function measuredMotion(ball, body)
+	local now = os.clock()
+	local pos = body.Position
+	local ring = pushSample(ball, pos, now)
+	local phys = body.AssemblyLinearVelocity
+	local attr = ball:GetAttribute("CurrentSpeed")
+	if type(attr) ~= "number" or attr ~= attr then
+		attr = 0
+	end
+	local vel = phys
+	if #ring >= 2 then
+		local a = ring[1]
+		local b = ring[#ring]
+		local dt = b.t - a.t
+		if dt >= 0.03 then
+			vel = (b.pos - a.pos) / dt
+		end
+	end
+	if vel.Magnitude < 5 and attr >= 5 then
+		if vel.Magnitude > 0.05 then
+			vel = vel.Unit * attr
+		end
+	end
+	local accel = Vector3.zero
+	if #ring >= 3 then
+		local mid = ring[#ring - 1]
+		local dt1 = mid.t - ring[1].t
+		local dt2 = ring[#ring].t - mid.t
+		if dt1 > 0.01 and dt2 > 0.01 then
+			local v1 = (mid.pos - ring[1].pos) / dt1
+			local v2 = (ring[#ring].pos - mid.pos) / dt2
+			accel = (v2 - v1) / ((dt1 + dt2) * 0.5)
+			if accel.Magnitude < 20 then
+				accel = Vector3.zero
+			elseif accel.Magnitude > 250 then
+				accel = accel.Unit * 250
+			end
+		end
+	end
+	return vel, accel, math.max(vel.Magnitude, attr)
+end
+local function capsuleDist(point, hrpPos)
+	local cy = math.clamp(point.Y, hrpPos.Y - 2.5, hrpPos.Y + 2.5)
+	return (point - Vector3.new(hrpPos.X, cy, hrpPos.Z)).Magnitude
+end
+local function predictLead(ballPos, vel, accel, hrpPos)
+	if capsuleDist(ballPos, hrpPos) <= Config.contactR then
+		return 0
+	end
+	local lastD = math.huge
+	for i = 1, 50 do
+		local t = i * 0.02
+		local p = ballPos + vel * t + accel * (0.5 * t * t)
+		local d = capsuleDist(p, hrpPos)
+		if d <= Config.contactR then
+			return t
+		end
+		if d > lastD + 1.25 and d > 12 then
+			break
+		end
+		lastD = d
+	end
+	return math.huge
+end
+local function fallbackLead(dist, xz, height, speed, incoming)
+	if not incoming or speed < Config.minSpeed then
+		return math.huge
+	end
+	if dist <= Config.contactR then
+		return 0
+	end
+	if math.abs(height) <= 4 then
+		return math.max(0, (xz - Config.contactR) / speed)
+	end
+	return math.max(0, (dist - Config.contactR) / speed)
+end
+local function fireLeadFor(speed, ping)
+	local base = 0.145
+	if speed >= 160 then
+		base = 0.118
+	elseif speed >= 90 then
+		base = 0.128
+	end
+	return base + math.clamp(ping or 0, 0, 0.08) * 0.35
+end
+function Parry.fire(_plan, kind)
+	local now = os.clock()
+	local spamClick = kind == "spam" or kind == "rescue"
+	local waitFor = spamClick and Config.clashCooldown or Config.cooldown
+	if now - Parry.lastParry < waitFor then
+		return false, "cooldown"
+	end
+	if hub.IsMenuOpen() or game:GetService("GuiService").MenuIsOpen then return false,"menu_open" end
+	if UserInputService:GetFocusedTextBox() then return false,"typing" end
+	Parry.lastParry = now
+	local ok,why=sendParry()
+	if not ok then
+		if autoControl then autoControl.Set(false) end
+		hub.Notify("หยุดปัดลูก: "..tostring(why))
+		return false,"input_failed"
+	end
+	return true
+end
+local function readBall(ball, root)
+	if not isRealBall(ball) then
+		return nil
+	end
+	if not isTargetingUs(ball) then
+		return nil
+	end
+	local body = getBallBody(ball)
+	if not body then
+		return nil
+	end
+	local vel, accel, speed = measuredMotion(ball, body)
+	local frozen = ball:GetAttribute("Frozen") == true
+	local pos = body.Position
+	local hrpVel = root.AssemblyLinearVelocity
+	local rel = vel - hrpVel
+	local offset = root.Position - pos
+	local dist = offset.Magnitude
+	local xz = Vector3.new(offset.X, 0, offset.Z).Magnitude
+	local height = pos.Y - root.Position.Y
+	local incoming = offset.Magnitude > 0.05 and rel:Dot(offset) > 0
+	local pred = predictLead(pos, rel, accel, root.Position)
+	local flat = fallbackLead(dist, xz, height, speed, incoming)
+	local lead = pred
+	if lead == math.huge then
+		lead = flat
+	elseif flat ~= math.huge then
+		lead = math.min(lead, flat)
+	end
+	if lead == math.huge and incoming and dist <= 16 then
+		lead = 0
+	end
+	local ping = 0
+	pcall(function()
+		ping = LocalPlayer:GetNetworkPing()
+	end)
+	local fireLead = fireLeadFor(speed, ping) + Config.timingOffset
+	return {
+		eta = lead,
+		lead = lead,
+		fireLead = fireLead,
+		dist = dist,
+		xz = xz,
+		height = height,
+		vy = vel.Y,
+		diving = height > 3.5 and vel.Y < -8,
+		incoming = incoming,
+		speed = speed,
+		window = Config.parryWindow + ping,
+		reach = Config.maxFireDist,
+		precise = wantPrecise(speed),
+		ping = ping,
+		frozen = frozen,
+	}
+end
+function Parry.step()
+	if not Core.running or not Config.autoParry then
+		return
+	end
+	local ready, gate = isCombatReady()
+	if not ready then
+		if gate and gate ~= "dead" and os.clock() - Parry.gateLogAt > 2 then
+			Parry.gateLogAt = os.clock()
+			Log.once("gate", 2, "skip", { why = gate })
+		end
+		return
+	end
+	local root = getRoot()
+	local balls = Workspace:FindFirstChild("Balls")
+	if not root or not balls then
+		return
+	end
+	local live = {}
+	local now = os.clock()
+	local bestBall, bestInfo, bestPlan
+	for _, ball in ipairs(balls:GetChildren()) do
+		local info = readBall(ball, root)
+		if info then
+			live[ball] = true
+			local plan = planFor(ball, info.speed)
+			if not plan.loggedNotice then
+				plan.loggedNotice = true
+				Log.write("notice", Log.snapshot(info, plan, {}))
+			end
+			if not bestInfo or (info.lead < bestInfo.lead) then
+				bestBall, bestInfo, bestPlan = ball, info, plan
+			end
+		end
+	end
+	forgetStalePlans(live)
+	if not bestInfo then
+		return
+	end
+	local ep = Parry.ep
+	if not ep or ep.ball ~= bestBall then
+		ep = { ball = bestBall, clicks = 0, lastClickAt = 0, minDist = bestInfo.dist }
+		Parry.ep = ep
+	end
+	if bestInfo.dist < ep.minDist then
+		ep.minDist = bestInfo.dist
+	end
+	if bestInfo.dist > ep.minDist + 10 or bestInfo.lead > 0.40 then
+		ep = { ball = bestBall, clicks = 0, lastClickAt = 0, minDist = bestInfo.dist }
+		Parry.ep = ep
+	end
+	local lead = bestInfo.lead
+	local height = bestInfo.height or 0
+	local vy = bestInfo.vy or 0
+	local fireLead = bestInfo.fireLead
+	if Config.humanize and not bestInfo.precise and bestPlan then
+		fireLead = math.max(0.09, fireLead - (bestPlan.react or 0))
+	end
+	local highArc = height > 4.5 and vy > -8 and lead > 0.09
+	local panic = (not bestInfo.frozen)
+		and bestInfo.incoming
+		and bestInfo.dist <= 16
+		and (lead == math.huge or lead <= 0.14)
+	local inWindow = (not bestInfo.frozen)
+		and lead ~= math.huge
+		and lead <= fireLead
+		and bestInfo.dist <= Config.maxFireDist
+		and not highArc
+	if panic then
+		inWindow = true
+	end
+	local rescue = (not Config.spam)
+		and ep.clicks == 1
+		and lead ~= math.huge
+		and lead <= Config.rescueLead
+		and now - ep.lastClickAt >= Config.rescueGap
+	local spamReady = Config.spam
+		and ep.clicks >= 1
+		and lead ~= math.huge
+		and lead <= Config.spamLead
+		and bestInfo.dist <= Config.maxFireDist + 2
+		and now - ep.lastClickAt >= Config.clashCooldown
+	local kind = nil
+	if inWindow and ep.clicks == 0 then
+		kind = "parry"
+	elseif rescue then
+		kind = "rescue"
+	elseif spamReady then
+		kind = "spam"
+	end
+	if inWindow or rescue then
+		Log.once("should", 0.2, "should", Log.snapshot(bestInfo, bestPlan, {
+			spam = Config.spam,
+			kind = kind,
+		}))
+		Log.shouldAt = now
+		Log.shouldInfo = Log.snapshot(bestInfo, bestPlan, {})
+	end
+	if kind then
+		local ok, why = Parry.fire(bestPlan, kind)
+		if ok then
+			ep.clicks = ep.clicks + 1
+			ep.lastClickAt = now
+			Parry.lastSuccess = now
+			Log.firedAt = now
+			Log.firedInfo = Log.snapshot(bestInfo, bestPlan, { kind = kind, clicks = ep.clicks })
+			Log.write(kind, Log.firedInfo)
+		elseif kind == "parry" or kind == "rescue" then
+			Log.once("skip_" .. (why or "fire"), 0.25, "skip", Log.snapshot(bestInfo, bestPlan, {
+				why = why or "fire",
+			}))
+		end
+	end
+end
+
+local UI=makeUI(hub,"blade",{})
+UI.addTab("ปัดลูก") UI.addTab("สถานะลูก") UI.addTab("ตั้งค่า Blade Ball")
+local combat=UI.page("ปัดลูก") local visual=UI.page("สถานะลูก") local settings=UI.page("ตั้งค่า Blade Ball")
+Config.timingOffset=0
+autoControl=UI.toggle(combat,"ปัดลูกอัตโนมัติ","คำนวณความเร็ว ทิศทาง Ping และเวลาถึงตัว • ย่อเมนูก่อนเล่น",false,function(on)
+    if on then
+        local sender,label=chooseSender() assert(sender,label)
+        selectedSender=sender inputLabel=label
+    end
+    Config.autoParry=on
+    if not on then Parry.ep=nil Parry.plans={} end
+end)
+UI.toggle(combat,"ปัดต่อเนื่องระยะประชิด","ปัดซ้ำเฉพาะลูกที่เล็งมาหาคุณและอยู่ในระยะ ไม่ใช่ออโต้คลิกทั่วไป",false,function(on) Config.spam=on end)
+UI.toggle(combat,"ปรับจังหวะตามความเร็ว","ปรับช่วงปัดให้ต่างกันระหว่างลูกช้าและลูกเร็ว",true,function(on) Config.humanize=on end)
+UI.section(combat,"ระบบหยุดส่งอินพุตขณะเมนูเปิดหรือกำลังพิมพ์")
+local method=UI.stat(combat,"วิธีส่งปัดลูก")
+local sent=UI.stat(combat,"จำนวนคำสั่งที่ส่ง")
+local testPending=false
+UI.button(combat,"ทดสอบปัดหนึ่งครั้ง","ย่อเมนูภายใน 3 วินาที แล้วดูว่าตัวละครปัดจริงหรือไม่",function()
+    if testPending then return end
+    selectedSender,inputLabel=chooseSender() assert(selectedSender,inputLabel)
+    testPending=true hub.Notify("ย่อเมนู • จะส่งปัดหนึ่งครั้งใน 3 วินาที")
+end)
+local countdown=0
+local metrics={speed=UI.stat(visual,"ความเร็วลูก (สตัด/วินาที)"),target=UI.stat(visual,"เป้าหมายของลูก"),
+    distance=UI.stat(visual,"ระยะห่าง (สตัด)"),eta=UI.stat(visual,"เวลาถึงตัวโดยประมาณ"),threat=UI.stat(visual,"สถานะอันตราย")}
+local showHUD,showRing,showBall=false,false,false
+local visualParent=(gethui and gethui()) or LocalPlayer:WaitForChild("PlayerGui")
+local screen=new("ScreenGui",{Name="UniversalBladeHUD",ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=51,Parent=visualParent})
+overlayUI.gui=screen
+local hud=new("Frame",{Name="BladeThreatHUD",Size=UDim2.fromOffset(210,92),Position=UDim2.new(.5,-105,0,64),
+    BackgroundColor3=Color3.fromRGB(13,16,22),BackgroundTransparency=.12,BorderSizePixel=0,Visible=false,Parent=screen})
+new("UICorner",{CornerRadius=UDim.new(0,8),Parent=hud})
+local hudText=new("TextLabel",{Size=UDim2.new(1,-16,1,-12),Position=UDim2.fromOffset(8,6),Font=FONT,TextSize=16,
+    TextColor3=T.text,BackgroundTransparency=1,TextWrapped=true,RichText=false,Text="รอลูกบอล",Parent=hud})
+local ringParts={}
+local highlight=new("Highlight",{Name="BladeBallHighlight",FillTransparency=.7,OutlineTransparency=0,
+    FillColor=Color3.fromRGB(75,135,255),OutlineColor=Color3.fromRGB(130,180,255),Enabled=false,Parent=screen})
+local function clearRing() for _,p in ipairs(ringParts) do p:Destroy() end ringParts={} end
+UI.toggle(visual,"แผงสถานะขนาดเล็ก","แสดงเป้าหมาย ความเร็ว และ ETA ขณะย่อเมนู",false,function(on) showHUD=on hud.Visible=on end)
+UI.toggle(visual,"ไฮไลต์ลูกจริง","แสดงลูกที่มี realBall ตามข้อมูลเกม",false,function(on) showBall=on highlight.Enabled=on end)
+UI.toggle(visual,"วงระยะปัดลูก","วงบนพื้นแสดงระยะสูงสุดที่ตั้งไว้",false,function(on) showRing=on if not on then clearRing() end end)
+UI.toggle(visual,"สกิลและคูลดาวน์ผู้เล่น","อ่านสกิลจากข้อมูลที่เกมส่งมาที่เครื่อง ป้ายขนาดเล็ก",false,function(on)
+    Config.abilityEsp=on if not on then Overlay.clearEsp() end
+end)
+UI.dropdown(settings,"วิธีส่งอินพุต","",{"อัตโนมัติ","ปุ่ม F","คลิกของตัวรัน"},function(value)
+    transport=value selectedSender=nil inputLabel="ยังไม่ได้ตรวจ"
+    autoControl.Set(false)
+end)
+for _,spec in ipairs({{"maxFireDist","ระยะปัดสูงสุด",5,80},{"contactR","รัศมีสัมผัสลูก",1,12},
+    {"cooldown","ช่วงห่างปัดปกติ (วินาที)",.03,1},{"clashCooldown","ช่วงห่างปัดประชิด (วินาที)",.03,1},
+    {"preciseSpeed","ความเร็วที่ใช้จังหวะลูกเร็ว",20,400},{"timingOffset","ชดเชยจังหวะปัด (วินาที)",-.08,.15}}) do
+    local key=spec[1] UI.slider(settings,spec[2],"",spec[3],spec[4],Config[key],function(v) Config[key]=v end)
+end
+UI.section(settings,"จำนวนคำสั่งที่ส่งไม่ใช่จำนวนปัดสำเร็จ • ต้องตรวจผลในเกม")
+local output=UI.output(settings)
+UI.button(settings,"ดูบันทึกการทำงาน","ประวัติคำสั่งในโมดูลนี้",function() output.Text=table.concat(Log.rows,"\n") end)
+local lastVisual=0
+local function updateVisuals(now)
+    if now-lastVisual<.1 then return end lastVisual=now
+    local ball=pickRealBall() local root=getRoot() local body=ball and getBallBody(ball)
+    local speed=body and body.AssemblyLinearVelocity.Magnitude or 0
+    local target=ball and ball:GetAttribute("target") or nil
+    local own=ball and isTargetingUs(ball) or false
+    local dist,eta=math.huge,math.huge
+    if root and body then
+        local offset=root.Position-body.Position dist=offset.Magnitude
+        local velocity=body.AssemblyLinearVelocity-root.AssemblyLinearVelocity
+        local closing=offset.Magnitude>.01 and velocity:Dot(offset.Unit) or 0
+        if closing>.1 then eta=math.max(0,(dist-Config.contactR)/closing) end
+    end
+    local danger=not ball and "ยังไม่พบลูกจริง" or (own and "ลูกเล็งมาหาคุณ" or "ลูกเล็งผู้เล่นอื่น")
+    local etaText=eta~=math.huge and string.format("%.2f วินาที",eta) or "—"
+    metrics.speed.Text=string.format("%.0f",speed)
+    metrics.target.Text=own and "คุณ" or tostring(target or "—")
+    metrics.distance.Text=dist~=math.huge and string.format("%.1f",dist) or "—"
+    metrics.eta.Text=etaText metrics.threat.Text=danger
+    method.Text=inputLabel sent.Text=tostring(requests).." ครั้ง • ไม่ยืนยันผลในเกม"
+    hud.Visible=showHUD hudText.Text=danger.."\n"..string.format("ความเร็ว %.0f • ETA %s",speed,etaText).."\nส่งคำสั่ง "..requests.." ครั้ง"
+    hudText.TextColor3=own and T.close or T.text
+    highlight.Adornee=body highlight.Enabled=showBall and body~=nil
+    if showRing and root then
+        for i=1,32 do
+            local a=(i-1)/32*math.pi*2 local b=i/32*math.pi*2
+            local p1=root.Position+Vector3.new(math.cos(a)*Config.maxFireDist,-3,math.sin(a)*Config.maxFireDist)
+            local p2=root.Position+Vector3.new(math.cos(b)*Config.maxFireDist,-3,math.sin(b)*Config.maxFireDist)
+            local part=ringParts[i]
+            if not part then
+                part=new("Part",{Name="BladeRangeSegment",Anchored=true,CanCollide=false,CanTouch=false,CanQuery=false,
+                    CastShadow=false,Material=Enum.Material.Neon,Transparency=.3,Parent=Workspace}) ringParts[i]=part
+            end
+            part.Size=Vector3.new(.08,.08,(p2-p1).Magnitude)
+            part.CFrame=CFrame.lookAt((p1+p2)/2,p2) part.Color=own and T.close or Color3.fromRGB(75,135,255)
+        end
+    elseif #ringParts>0 then clearRing() end
+    Overlay.updateEsp()
+end
+hub.OnCleanup(function()
+    stopped=true Core.running=false Config.autoParry=false testPending=false
+    Overlay.clearEsp() clearRing() screen:Destroy()
+    selectedSender=nil Parry.plans={} Parry.samples={}
+end)
+hub.Track(RunService.Heartbeat:Connect(function(dt)
+    if stopped then return end
+    if testPending then
+        countdown=countdown+(dt or 0)
+        if countdown>=3 then
+            countdown=0 testPending=false
+            if hub.IsMenuOpen() or game:GetService("GuiService").MenuIsOpen or UserInputService:GetFocusedTextBox() then hub.Notify("ยกเลิกทดสอบ: ต้องย่อเมนูและปิดช่องพิมพ์ก่อน")
+            else local ok,err=sendParry(); hub.Notify(ok and "ส่งปัดหนึ่งครั้งแล้ว • ตรวจว่าตัวละครปัดจริงหรือไม่" or tostring(err)) end
+        end
+    end
+    local ok,err=pcall(Parry.step)
+    if not ok then autoControl.Set(false) hub.Notify("หยุดปัดลูก: "..tostring(err)) end
+    local drawn,drawErr=pcall(updateVisuals,os.clock())
+    if not drawn then Log.once("visual_error",5,"visual_error",{message=tostring(drawErr)}) end
+end))
+return {Config=Config,Parry=Parry}
+
+end
 local registry= {Places={},Universes={}}
 local userRegistry=env.UniversalHubRegistry or {}
 for id,item in pairs(userRegistry.Places or {}) do registry.Places[id]=item end
 for id,item in pairs(userRegistry.Universes or {}) do registry.Universes[id]=item end
 for _,entry in ipairs({
+    {Name="Blade Ball",UniverseId=4777817887,PlaceId=13772394625,Start=builtInMaps.blade},
     {Name="Blox Fruits",UniverseId=994732206,PlaceId=2753915549,Start=builtInMaps.blox},
     {Name="Fisch",UniverseId=5750914919,PlaceId=16732694052,Start=builtInMaps.fisch},
     {Name="99 Nights in the Forest",UniverseId=7326934954,PlaceId=79546208627805,Start=builtInMaps.forest}
 }) do
     entry.Version="2026 • รวมระบบ" entry.Status="ready" entry.TestStatus="ยังไม่ผ่านการทดสอบในเกม"
-    entry.Description=entry.Name=="Blox Fruits" and "ฟาร์ม ภารกิจ ต่อสู้ ผลไม้ ร้านค้า เรด และกิจกรรม แยกตามทะเล" or
+    entry.Description=entry.Name=="Blade Ball" and "ปัดลูกตามเป้าหมาย ความเร็วและ Ping • ปัดประชิด • แผงสถานะลูกและวงระยะ • ต้องทดสอบอินพุตกับตัวรัน" or
+        entry.Name=="Blox Fruits" and "ฟาร์ม ภารกิจ ต่อสู้ ผลไม้ ร้านค้า เรด และกิจกรรม แยกตามทะเล" or
         (entry.Name=="Fisch" and "ตกปลา ควบคุมมินิเกม ขายปลา และแสดงทุ่น ต้องใช้ตัวรันที่รองรับการจำลองอินพุต" or
         "แสดงและค้นหาไอเทม เลือกประเภทและจำนวน ดึงไอเทม และดูกระเป๋า ผลการย้ายไอเทมขึ้นกับเซิร์ฟเวอร์")
     entry.Thumbnail="rbxthumb://type=GameThumbnail&id="..entry.UniverseId.."&w=768&h=432"
@@ -5478,6 +6382,7 @@ local function buildMapSelector()
             rememberConnection(connection) return track(connection)
         end
         proxy.OnCleanup=function(callback) assert(scope.alive,"โมดูลถูกปิดแล้ว") table.insert(scope.cleanups,callback) end
+        proxy.IsMenuOpen=function() return panel.Visible end
         proxy.New=new proxy.Button=button
         proxy.Guard=function(fn,...) if scope.alive and not dead then return guarded(fn,...) end end
         proxy.AddCard=function(page,name,desc,key,height)
