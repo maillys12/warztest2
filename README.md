@@ -1,8 +1,25 @@
 # Universal Hub — ฐานร่วมหลายแมพ
 
-รุ่น **3.1.2** เปลี่ยน main.lua จากแผง WarZ เป็นฐานทั่วไปทุกแมพแล้ว
+รุ่น **3.1.3** เปลี่ยน main.lua จากแผง WarZ เป็นฐานทั่วไปทุกแมพแล้ว
 เอา Aim Assist, No Recoil, Auto Heal, ปุ่มกดค้างช่วยเล็ง, พิกัดยา และแบรนด์ WZ ออกจากชุดใช้งาน
 ไม่มีการคัดลอกโค้ดจาก Hub ภายนอก รุ่นนี้เขียนฐานร่วมขึ้นเอง
+
+## อัปเดต 3.1.3 — โหลด commit ล่าสุด
+
+ให้เปลี่ยนคำสั่งที่บันทึกไว้เป็นตัวอย่างใน “เริ่มใช้งาน” ด้านล่างหนึ่งครั้ง:
+ตัวอย่างใหม่ดึง loader.lua ด้วย URL ที่มี GUID ใหม่ทุกครั้ง ส่วน Loader จะ:
+1. ตรวจ HEAD ของ branch main จาก GitHub API ด้วย URL ใหม่
+2. ดาวน์โหลด main.lua จาก URL ที่ผูกกับ commit SHA นั้นแทน URL main ที่อาจติดแคช
+3. ตรวจไวยากรณ์ก่อนเรียก และตรวจรุ่นของ API ที่เริ่มทำงานเทียบกับรุ่นในไฟล์
+4. แสดงรุ่น รหัส commit และเวลาโหลดใน console และหน้า ตั้งค่า → ข้อมูลสคริปต์และแมพ
+
+เมื่อ runtime มี request จะเพิ่ม Cache-Control/Pragma headers มิฉะนั้นใช้ HttpGet พร้อม flag และ GUID ใหม่
+ไม่มีการใช้สำเนาเก่าในไฟล์หรือหน่วยความจำเป็น fallback หาก GitHub API หรือการโหลดล้มเหลว จะขึ้น error ให้ลองใหม่
+GitHub API แบบไม่ลงชื่อเข้าใช้มี rate limit จึงอาจถูกปฏิเสธหากเรียกถี่หรือใช้ IP ร่วมกัน
+
+คำสั่งเก่าที่ชี้ตรง main.lua โดยไม่มี cache-busting ยังอาจโหลดรุ่นเก่าแม้ปิด UI แล้ว; การปิด UI ไม่ได้ล้างแคช HTTP ของตัวรัน
+ไม่สามารถควบคุมตัวรันที่ละเลย URL หรือเสิร์ฟข้อมูลเก่าเองได้ทั้งหมด ตรวจรุ่นและรหัสไฟล์จาก UI เสมอ
+ชุดทดสอบจำลองตรวจ fresh HEAD, URL ไม่ซ้ำ, commit URL, request/HttpGet, HTTP 429/เครือข่ายล้มเหลว, SHA ผิด, compile ผิด และรุ่นไม่ตรง ผ่าน
 
 ## อัปเดต 3.1.2 — ปลดเพดานวิ่งเร็ว
 
@@ -26,7 +43,12 @@
 ## เริ่มใช้งาน
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/maillys12/warztest2/main/main.lua"))()
+local Http = game:GetService("HttpService")
+local url = "https://raw.githubusercontent.com/maillys12/warztest2/main/loader.lua?nocache=" .. Http:GenerateGUID(false)
+local source = game:HttpGet(url, true)
+local run, err = loadstring(source)
+assert(run, err)
+run()
 ```
 
 โหลดใหม่หลังอัปเดต สคริปต์จะล้าง Universal Hub รุ่นก่อนและแผง WarZ รุ่นเก่าที่กำลังเปิดอยู่ก่อนสร้างหน้าต่างใหม่
