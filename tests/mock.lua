@@ -64,6 +64,23 @@ function methods:FindFirstChild(k) return self[k] end
 function methods:FindFirstChildOfClass(k) return self[k] end
 function methods:GetGuiObjectsAtPosition() return hitGUI or {} end
 function methods:PivotTo(cf) self.HumanoidRootPart.CFrame=cf end
+function methods:GetPivot() return self.HumanoidRootPart.CFrame end
+function methods:UnequipTools() end
+function methods:Clone()
+    if cloneFailure then error("clone refused") end
+    local originals={self}
+    for _,o in ipairs(self:GetDescendants()) do table.insert(originals,o) end
+    local copies={}
+    for _,o in ipairs(originals) do copies[o]=Instance.new(o.ClassName) end
+    for _,o in ipairs(originals) do
+        local copy=copies[o]
+        for k,v in pairs(o._props) do
+            if k~="Parent" then copy[k]=copies[v] or v end
+        end
+        if o~=self then copy.Parent=copies[o.Parent] end
+    end
+    return copies[self]
+end
 function methods:ChangeState(value) self.LastState=value end
 Instance={}
 function Instance.new(class)
@@ -88,15 +105,18 @@ function Instance.new(class)
         end
     }) table.insert(objects,o) return o
 end
-LP={Neutral=true,Team="blue",PlayerGui=Instance.new("PlayerGui"),CharacterRemoving=signal()}
+LP={Neutral=true,Team="blue",PlayerGui=Instance.new("PlayerGui"),CharacterRemoving=signal(),CharacterAdded=signal()}
 function LP:WaitForChild(k) return self[k] end
 function spawnCharacter()
     local char=Instance.new("Model")
+    char.Parent=workspace or {}
+    char.Archivable=false
     local hum=Instance.new("Humanoid")
     hum.Parent=char hum.Health=100 hum.MaxHealth=100 hum.WalkSpeed=16 hum.JumpPower=50
     hum.JumpHeight=7.2 hum.AutoRotate=true hum.UseJumpPower=true hum.HipHeight=2 hum.MoveDirection=Vector3.new()
     local root=Instance.new("Part")
     root.Parent=char root.Size=Vector3.new(2,2,1) root.CanCollide=true root.CFrame=CFrame.new(0,10,0)
+    root.Name="HumanoidRootPart" root.Anchored=false
     char.Humanoid=hum char.HumanoidRootPart=root LP.Character=char
     return char,hum,root
 end
@@ -245,10 +265,42 @@ function runUniversalTests(api)
     char,hum,root=spawnCharacter() tick() assert(hum.WalkSpeed==150)
     byText("ย่อ").Activated:Fire() assert(not panel.Visible and byText("เมนู").Visible)
     byText("เมนู").Activated:Fire() assert(panel.Visible and not byText("เมนู").Visible)
+    local real,realHum,realRoot=LP.Character,hum,root
+    assert(api.SetFeature("invisible",true))
+    local fake=LP.Character
+    assert(fake~=real and fake.Name=="UniversalGhostClone")
+    assert(realRoot.Anchored and realRoot.Position.Y==5010)
+    assert(realHum.WalkSpeed==16 and real.Archivable==false)
+    assert(workspace.CurrentCamera.CameraSubject==fake.Humanoid)
+    assert(not api.SetFeature("fly",true),"conflicting feature was enabled")
+    fake:PivotTo(CFrame.new(22,30,44))
+    tick() assert(realRoot.Position.Y==5010)
+    api.SetFeature("invisible",false)
+    assert(LP.Character==real and realRoot.Position.X==22 and not realRoot.Anchored)
+    assert(fake._destroyed and workspace.CurrentCamera.CameraSubject==realHum)
+    cloneFailure=true
+    assert(not api.SetFeature("invisible",true))
+    assert(LP.Character==real and not realRoot.Anchored and real.Archivable==false)
+    cloneFailure=false
+    api.SetFeature("invisible",true)
+    fake=LP.Character fake.Humanoid.Health=0 tick()
+    assert(LP.Character==real and fake._destroyed and not realRoot.Anchored)
+    assert(rowButton("ล่องหนแบบร่างจำลอง").Text=="ปิด")
+    api.SetFeature("invisible",true)
+    fake=LP.Character
+    local parked=realRoot
+    char,hum,root=spawnCharacter()
+    LP.CharacterAdded:Fire(char)
+    assert(LP.Character==char and fake._destroyed and not parked.Anchored)
+    assert(rowButton("ล่องหนแบบร่างจำลอง").Text=="ปิด")
+    api.SetFeature("invisible",true)
+    fake=LP.Character
     api.Destroy() api.Destroy()
+    assert(fake._destroyed and LP.Character==char and not root.Anchored)
     assert(hum.WalkSpeed==16 and root.CanCollide and environment.UniversalHub==nil)
     assert(activeConnections()==0,"leaked event listeners")
     print("PASS: movement toggles, jump modes, flight/hover exclusivity, air platform, noclip restore")
     print("PASS: waypoint roundtrip, touch teleport, settings bounds/load/bad JSON, ESP cleanup")
     print("PASS: rejoin/hop requests, respawn, tabs/layout at five viewports, minimize/unload")
+    print("PASS: clone invisibility on/off, parked real avatar, conflict guard, clone failure, death, server respawn and unload restore")
 end
