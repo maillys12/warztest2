@@ -1,5 +1,5 @@
 -- WarZ Test | client panel v1
--- Generic client features; game-specific recoil/healing require explicit adapters.
+-- Generic client features; recoil requires an adapter. Healing supports a screen-button fallback.
 -- Optional: getgenv().WarZAdapters = { SetNoRecoil = function(enabled) ... end,
 --   Heal = function() ... end } before loading.
 local Players = game:GetService("Players")
@@ -15,6 +15,11 @@ local connections, markers = {}, {}
 local destroyed, aiming, healBusy = false, false, false
 local lastHeal, lastScan = 0, 0
 local cachedTarget
+local healPoint=Vector2.new(970/1280,708/889)
+local healCooldown=8
+local calibrating=false
+local virtualInput
+pcall(function() virtualInput=game:GetService("VirtualInputManager") end)
 local function track(c) table.insert(connections,c) return c end
 local function make(class, props, parent)
     local object = Instance.new(class)
@@ -91,8 +96,41 @@ local recoilButton=toggle("recoil","No Recoil","Requires your weapon system adap
     local ok,err=pcall(adapters.SetNoRecoil,value)
     return ok,ok and "" or ("Recoil adapter: "..tostring(err))
 end)
-local healButton=toggle("heal","Auto Heal","Requires healing adapter • 2s request cooldown",function()
-    return type(adapters.Heal)=="function","Auto Heal: healing adapter not connected"
+local function pressHeal()
+    if type(adapters.Heal)=="function" then return adapters.Heal() end
+    if not virtualInput then error("Input simulation unavailable in this runtime") end
+    local camera=workspace.CurrentCamera
+    if not camera then error("Camera unavailable") end
+    local size=camera.ViewportSize
+    if size.X<=0 or size.Y<=0 then error("Viewport unavailable") end
+    local x=math.floor(size.X*healPoint.X+.5)
+    local y=math.floor(size.Y*healPoint.Y+.5)
+    -- Do not send an input through our own visible interface.
+    for _,object in ipairs(LocalPlayer.PlayerGui:GetGuiObjectsAtPosition(x,y)) do
+        if object:IsDescendantOf(gui) then
+            status.Text="Heal paused: move or minimize this panel"
+            return
+        end
+    end
+    -- Mouse-button simulation is a best-effort fallback, not a real iOS touch.
+    -- No yielding between press/release, so closing the panel cannot leave it held.
+    local downOK,downError=pcall(function()
+        virtualInput:SendMouseButtonEvent(x,y,0,true,game,0)
+    end)
+    local upOK,upError=pcall(function()
+        virtualInput:SendMouseButtonEvent(x,y,0,false,game,0)
+    end)
+    if not downOK or not upOK then error(tostring(downError or upError)) end
+    status.Text="Heal input sent • waiting "..healCooldown.."s (not confirmed)"
+end
+local healButton=toggle("heal","Auto Heal","Health threshold below • screen button fallback",function(enabled)
+    if not enabled then return true end
+    if type(adapters.Heal)~="function" and not virtualInput then
+        return false,"Auto Heal: this runtime cannot simulate input"
+    end
+    lastHeal=-math.huge
+    status.Text="Auto Heal ready • calibrate if the button moved"
+    return true
 end)
 local radiusButton=row("Aim radius","Pixels from screen center • tap to adjust")
 radiusButton.Text=tostring(state.radius)
@@ -105,6 +143,39 @@ healthButton.Text=tostring(state.threshold).."%"
 track(healthButton.Activated:Connect(function()
     state.threshold=state.threshold>=80 and 20 or state.threshold+10
     healthButton.Text=tostring(state.threshold).."%"
+end))
+local cooldownButton=row("Heal interval","Seconds between attempts • tap to adjust")
+cooldownButton.Text=tostring(healCooldown).."s"
+track(cooldownButton.Activated:Connect(function()
+    healCooldown=healCooldown>=16 and 4 or healCooldown+4
+    cooldownButton.Text=tostring(healCooldown).."s"
+end))
+local pointButton=row("Heal button position","Tap SET, then tap the game's heal button")
+pointButton.Text="SET"
+local pointGui=make("ScreenGui",{Name="WarZHealCalibration",ResetOnSpawn=false,
+    IgnoreGuiInset=true,DisplayOrder=10000,Enabled=false},LocalPlayer.PlayerGui)
+local capture=button("Tap the center of the game's HEAL button\n(no medicine is used during calibration)",
+    pointGui,UDim2.fromScale(1,1),UDim2.fromScale(0,0))
+capture.BackgroundTransparency=.8
+capture.TextSize=16
+track(pointButton.Activated:Connect(function()
+    calibrating=true
+    panel.Visible=false
+    pointGui.Enabled=true
+end))
+track(capture.InputBegan:Connect(function(input)
+    if input.UserInputType~=Enum.UserInputType.Touch and input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
+    local camera=workspace.CurrentCamera
+    if not camera then return end
+    local size=camera.ViewportSize
+    if size.X<=0 or size.Y<=0 then return end
+    healPoint=Vector2.new(math.clamp(input.Position.X/size.X,0,1),math.clamp(input.Position.Y/size.Y,0,1))
+    pointGui.Enabled=false
+    panel.Visible=true
+    pointButton.Text="SET"
+    status.Text=string.format("Heal point: %.1f%% / %.1f%%",healPoint.X*100,healPoint.Y*100)
+    -- Let the physical tap end before resuming automatic input.
+    task.delay(.5,function() if not destroyed then calibrating=false end end)
 end))
 local reopen=button("WZ",gui,UDim2.fromOffset(54,48),UDim2.new(0,12,.5,-24))
 reopen.Visible=false
@@ -225,14 +296,15 @@ end)
 track(Run.Heartbeat:Connect(function()
     local now=os.clock()
     if now-lastScan>=.15 then lastScan=now updateESP() end
-    if not state.heal or healBusy or now-lastHeal<2 then return end
+    if calibrating or not state.heal or healBusy or now-lastHeal<healCooldown then return end
     local char=LocalPlayer.Character
     local hum=char and char:FindFirstChildOfClass("Humanoid")
     if not hum or hum.Health<=0 or hum.MaxHealth<=0 or hum.Health/hum.MaxHealth*100>=state.threshold then return end
     lastHeal=now
     healBusy=true
     task.spawn(function()
-        local ok,err=pcall(adapters.Heal)
+        if destroyed or not state.heal or calibrating then healBusy=false return end
+        local ok,err=pcall(pressHeal)
         healBusy=false
         if destroyed then return end
         if not ok then
@@ -253,6 +325,7 @@ function api.Destroy()
         local ok,err=pcall(adapters.SetNoRecoil,false)
         if not ok then warn("Restore recoil failed: "..tostring(err)) end
     end
+    pointGui:Destroy()
     gui:Destroy()
     if env.WarZTest==api then env.WarZTest=nil end
 end
