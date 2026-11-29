@@ -127,13 +127,22 @@ function http:UrlEncode(s) return s end
 teleport={TeleportInitFailed=signal(),calls={}}
 function teleport:TeleportToPlaceInstance(place,job,player)
     table.insert(self.calls,{place=place,job=job,player=player})
+    if self.forceFailure then error("mock teleport failure") end
+end
+function teleport:Teleport(place,player)
+    table.insert(self.calls,{place=place,job="matchmaking",player=player})
+    if self.forceFailure then error("mock teleport failure") end
 end
 virtualInput={events={}}
 function virtualInput:SendMouseButtonEvent(x,y,button,down)
     if inputBlocked then error("mock executor blocked input") end
     table.insert(self.events,{x=x,y=y,down=down})
 end
-gameGui={MenuIsOpen=false}
+gameGui={MenuIsOpen=false,UiMessageChanged=signal(),ErrorMessageChanged=signal()}
+function gameGui:GetErrorMessage()
+    if reconnectReadBlocked then error("mock permission denied") end
+    return currentGuiError or ""
+end
 local services={Players=players,RunService=run,UserInputService=input,HttpService=http,
     TeleportService=teleport,VirtualInputManager=virtualInput,GuiService=gameGui}
 game={PlaceId=123,GameId=456,JobId="current"}
@@ -173,7 +182,7 @@ function activeConnections()
     local n=0
     local function add(s) for _,c in ipairs(s.listeners or {}) do if c.active then n=n+1 end end end
     for _,o in ipairs(objects) do for _,s in pairs(o._signals) do add(s) end end
-    for _,group in ipairs({input,run,players,teleport,LP}) do
+    for _,group in ipairs({input,run,players,teleport,LP,gameGui}) do
         for _,s in pairs(group) do if type(s)=="table" then add(s) end end
     end
     return n
@@ -340,12 +349,57 @@ function runUniversalTests(api)
     assert(not api.SetFeature("autoclick",true),"old point reused after resize")
     pick(300,200)
     assert(api.SetFeature("autoclick",true))
+    numeric("เวลารอก่อนกลับเข้า").Text="5" numeric("เวลารอก่อนกลับเข้า").FocusLost:Fire()
+    numeric("จำนวนครั้งที่ลองกลับเข้า").Text="2.9" numeric("จำนวนครั้งที่ลองกลับเข้า").FocusLost:Fire()
+    assert(numeric("จำนวนครั้งที่ลองกลับเข้า").Text=="2")
+    local beforeRejoin=#teleport.calls
+    assert(api.SetFeature("autorejoin",true))
+    gameGui.UiMessageChanged:Fire(Enum.UiMessageType.Warning,"ordinary warning")
+    clock=clock+6 tick() assert(#teleport.calls==beforeRejoin)
+    gameGui.ErrorMessageChanged:Fire("You were kicked from this experience")
+    gameGui.ErrorMessageChanged:Fire("You were kicked from this experience")
+    tick() assert(#teleport.calls==beforeRejoin,"no delay before retry")
+    assert(rowButton("ออโต้คลิก").Text=="ปิด","clicking not paused on disconnect")
+    clock=clock+6 tick()
+    assert(#teleport.calls==beforeRejoin+1 and teleport.calls[#teleport.calls].job=="current")
+    gameGui.UiMessageChanged:Fire(Enum.UiMessageType.Error,"Disconnected")
+    teleport.TeleportInitFailed:Fire(LP,Enum.TeleportResult.Failure,"server closed")
+    clock=clock+6 tick()
+    assert(#teleport.calls==beforeRejoin+2 and teleport.calls[#teleport.calls].job=="matchmaking")
+    clock=clock+11 tick()
+    assert(rowButton("กลับเข้าอัตโนมัติ").Text=="ปิด","retry limit not enforced")
+    assert(api.SetFeature("autorejoin",true))
+    gameGui.ErrorMessageChanged:Fire("Connection lost")
+    api.SetFeature("autorejoin",false)
+    clock=clock+100 tick() assert(#teleport.calls==beforeRejoin+2,"cancel failed")
+    local modern,legacy=gameGui.UiMessageChanged,gameGui.ErrorMessageChanged
+    gameGui.UiMessageChanged=nil gameGui.ErrorMessageChanged=nil reconnectReadBlocked=true
+    assert(not api.SetFeature("autorejoin",true),"enabled without observation capability")
+    reconnectReadBlocked=false
+    assert(api.SetFeature("autorejoin",true),"polling-only fallback failed")
+    currentGuiError="Connection lost"
+    clock=clock+2 tick()
+    clock=clock+6 tick()
+    assert(#teleport.calls==beforeRejoin+3)
+    api.SetFeature("autorejoin",false)
+    currentGuiError="" gameGui.UiMessageChanged=modern gameGui.ErrorMessageChanged=legacy
+    teleport.forceFailure=true
+    assert(api.SetFeature("autorejoin",true))
+    gameGui.UiMessageChanged:Fire(Enum.UiMessageType.Error,"Kicked")
+    clock=clock+6 tick() clock=clock+6 tick() clock=clock+11 tick()
+    assert(#teleport.calls==beforeRejoin+5 and rowButton("กลับเข้าอัตโนมัติ").Text=="ปิด")
+    teleport.forceFailure=false
+    assert(api.SetFeature("autorejoin",true))
+    gameGui.ErrorMessageChanged:Fire("Kicked before unload")
+    local finalCalls=#teleport.calls
     api.Destroy() api.Destroy()
+    clock=clock+100 tick() assert(#teleport.calls==finalCalls,"rejoin continued after unload")
     assert(hum.WalkSpeed==16 and root.CanCollide and environment.UniversalHub==nil)
     assert(activeConnections()==0,"leaked event listeners")
     print("PASS: movement toggles, jump modes, flight/hover exclusivity, air platform, noclip restore")
     print("PASS: waypoint roundtrip, touch teleport, settings bounds/load/bad JSON, ESP cleanup")
     print("PASS: rejoin/hop requests, respawn, tabs/layout at five viewports, minimize/unload")
     print("PASS: autoclick target, rate cap, press/release, saved point, hold mode, menu/text/focus pause, input error, resize and cleanup")
+    print("PASS: auto-rejoin delay/dedupe, warning filter, same/new server, bounded failures, polling, permissions, cancellation and unload")
 end
 
