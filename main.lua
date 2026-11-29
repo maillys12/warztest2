@@ -8,19 +8,19 @@ local LP=assert(Players.LocalPlayer,"ต้องเรียกจากฝั�
 local env=(getgenv and getgenv()) or _G
 if env.UniversalHub and env.UniversalHub.Destroy then env.UniversalHub.Destroy() end
 if env.WarZTest and env.WarZTest.Destroy then env.WarZTest.Destroy() end
-local VERSION="3.1.3"
+local VERSION="3.1.4"
 local buildInfo=env.UniversalHubBuildInfo
 if type(buildInfo)~="table" or buildInfo.Version~=VERSION then buildInfo=nil end
 local registry=env.UniversalHubRegistry or {Places={},Universes={}}
 local extension=(registry.Places or {})[game.PlaceId] or (registry.Universes or {})[game.GameId]
-local config={speed=32,jump=85,flySpeed=45,espDistance=1000,teamCheck=true,
+local config={speed=32,jump=85,flySpeed=45,espDistance=1000,espScale=1.2,teamCheck=true,
     names=true,health=true,distance=true,espColor=1,buttonScale=1,
     waypoints={},slot=1,panelX=.5,panelY=.5,menuX=.04,menuY=.5,upX=.9,upY=.32,downX=.9,downY=.44}
 local defaults={}
 for k,v in pairs(config) do defaults[k]=v end
 defaults.waypoints={}
 -- Speed has no gameplay cap; retain a finite float32 representation boundary.
-local bounds={speed={0,3.402823e38},jump={10,200},flySpeed={5,150},espDistance={50,5000},
+local bounds={speed={0,3.402823e38},jump={10,200},flySpeed={5,150},espDistance={50,5000},espScale={.8,1.8},
     espColor={1,4},buttonScale={.8,1.5},slot={1,5},panelX={0,1},panelY={0,1},
     menuX={0,1},menuY={0,1},upX={0,1},upY={0,1},downX={0,1},downY={0,1}}
 local state={}
@@ -499,6 +499,7 @@ end
 local function clearMarkers() for player in pairs(markers) do removeMarker(player) end end
 toggle("visual","esp","แสดงตำแหน่งผู้เล่น","ไฮไลต์ตัวละครที่เครื่องโหลดมาแล้ว","eye",function(on) if not on then clearMarkers() end end)
 number("visual","espDistance","ระยะแสดงผู้เล่น","หน่วยสตัด จำกัดระยะเพื่อลดความรก","range",100)
+number("visual","espScale","ขนาดป้ายผู้เล่น","ขยายชื่อ ข้อมูล และแถบเลือดพร้อมกัน","size",.1,"x")
 option("visual","teamCheck","ตรวจทีม","ซ่อนผู้เล่นทีมเดียวกันเมื่อเกมมีระบบทีม","team")
 option("visual","names","แสดงชื่อ","เปิดหรือปิดชื่อเหนือผู้เล่น","name")
 option("visual","health","แสดงพลังชีวิต","แสดงเลือดปัจจุบันของผู้เล่น","heart")
@@ -525,18 +526,57 @@ local function updateESP()
                 if markers[p] and markers[p].character~=char then removeMarker(p) end
                 if not markers[p] then
                     local h=new("Highlight",{Adornee=char,FillTransparency=.8,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop},gui)
-                    local tag=new("BillboardGui",{Adornee=root,Size=UDim2.fromOffset(210,64),StudsOffset=Vector3.new(0,3,0),AlwaysOnTop=true},gui)
-                    local label=text("",tag,UDim2.fromScale(1,1),UDim2.new(),15)
-                    label.TextXAlignment=Enum.TextXAlignment.Center label.TextStrokeTransparency=.25
-                    markers[p]={character=char,highlight=h,tag=tag,label=label}
+                    local tag=new("BillboardGui",{Adornee=root,Size=UDim2.fromOffset(300,112),
+                        StudsOffset=Vector3.new(0,4.5,0),AlwaysOnTop=true,LightInfluence=0},gui)
+                    local plate=new("Frame",{Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.fromRGB(9,14,23),
+                        BackgroundTransparency=.12,BorderSizePixel=0},tag)
+                    round(plate,12)
+                    local border=new("UIStroke",{Color=C.accent,Transparency=.25,Thickness=1},plate)
+                    local name=text("",plate,UDim2.new(1,-20,0,40),UDim2.fromOffset(10,4),24)
+                    name.Name="ESPPlayerName"
+                    name.Font=Enum.Font.SourceSansBold name.TextXAlignment=Enum.TextXAlignment.Center
+                    name.TextWrapped=false name.TextTruncate=Enum.TextTruncate.AtEnd
+                    local stats=text("",plate,UDim2.new(1,-20,0,32),UDim2.fromOffset(10,44),21)
+                    stats.Name="ESPPlayerStats"
+                    stats.TextXAlignment=Enum.TextXAlignment.Center stats.TextWrapped=false
+                    local bar=new("Frame",{Size=UDim2.new(1,-24,0,8),Position=UDim2.fromOffset(12,92),
+                        BackgroundColor3=Color3.fromRGB(51,61,77),BorderSizePixel=0},plate)
+                    round(bar,4)
+                    local fill=new("Frame",{Name="ESPHealthFill",Size=UDim2.fromScale(1,1),
+                        BackgroundColor3=C.accent,BorderSizePixel=0},bar)
+                    round(fill,4)
+                    markers[p]={character=char,highlight=h,tag=tag,name=name,stats=stats,bar=bar,fill=fill,border=border}
                 end
                 local m=markers[p]
                 m.highlight.FillColor=palette[config.espColor] m.highlight.OutlineColor=palette[config.espColor]
-                local lines={}
-                if config.names then table.insert(lines,p.DisplayName) end
-                if config.health then table.insert(lines,"เลือด "..math.floor(hum.Health)) end
-                if config.distance then table.insert(lines,"ระยะ "..math.floor(distance).." สตัด") end
-                m.label.Text=table.concat(lines," • ")
+                local scale=config.espScale
+                local nameHeight=config.names and 34 or 0
+                local showStats=config.health or config.distance
+                local statsHeight=showStats and ((config.health and config.distance) and 50 or 28) or 0
+                local height=12+nameHeight+statsHeight+(config.health and 16 or 0)
+                local width=math.min(260*scale,math.max(1,camera.ViewportSize.X-20))
+                m.tag.Size=UDim2.fromOffset(width,height*scale)
+                m.tag.Enabled=config.names or showStats
+                m.name.Visible=config.names m.name.Text=p.DisplayName
+                m.name.TextSize=math.floor(20*scale)
+                m.name.Size=UDim2.new(1,-20,0,34*scale)
+                m.name.Position=UDim2.fromOffset(10,4*scale)
+                m.stats.Visible=showStats m.stats.TextSize=math.floor(18*scale)
+                m.stats.Position=UDim2.fromOffset(10,(6+nameHeight)*scale)
+                m.stats.Size=UDim2.new(1,-20,0,statsHeight*scale)
+                local values={}
+                local maximum=math.max(hum.MaxHealth or 100,1)
+                if config.health then table.insert(values,"เลือด "..math.floor(hum.Health).."/"..math.floor(maximum)) end
+                if config.distance then table.insert(values,"ระยะ "..math.floor(distance).." สตัด") end
+                m.stats.Text=table.concat(values,"\n")
+                m.bar.Visible=config.health
+                m.bar.Position=UDim2.fromOffset(12,(8+nameHeight+statsHeight)*scale)
+                m.bar.Size=UDim2.new(1,-24,0,7*scale)
+                local ratio=math.clamp(hum.Health/maximum,0,1)
+                m.fill.Size=UDim2.fromScale(ratio,1)
+                m.fill.BackgroundColor3=ratio<=.3 and Color3.fromRGB(255,100,116)
+                    or (ratio<=.65 and Color3.fromRGB(255,192,89) or Color3.fromRGB(73,218,155))
+                m.border.Color=palette[config.espColor]
             end
         end
     end
@@ -614,7 +654,7 @@ action("settings","ข้อมูลสคริปต์และแมพ","�
         "\nรหัสไฟล์: "..(buildInfo and buildInfo.Commit or "เรียกไฟล์หลักโดยตรง")..
         "\nเวลาโหลด: "..(buildInfo and buildInfo.LoadedAt or "ไม่ได้ตรวจผ่าน Loader ล่าสุด")..
         "\nบันทึกไฟล์: "..(folderCap and "พร้อมใช้" or "หน่วยความจำชั่วคราว")..
-        "\nอัปเดต: ตรวจ commit ล่าสุดเมื่อเรียกผ่าน Loader"
+        "\nอัปเดต: ป้ายผู้เล่นพื้นเข้ม ตัวอักษรใหญ่ และแถบเลือด"
     overlay.Visible=true
 end)
 local api={}
@@ -719,3 +759,4 @@ if extension and type(extension.Start)=="function" then
     if not ok then notify("โมดูลแมพผิดพลาด: "..tostring(err)) end
 end
 return api
+
