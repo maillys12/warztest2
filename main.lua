@@ -8,7 +8,7 @@ local LP=assert(Players.LocalPlayer,"ต้องเรียกจากฝั�
 local env=(getgenv and getgenv()) or _G
 if env.UniversalHub and env.UniversalHub.Destroy then env.UniversalHub.Destroy() end
 if env.WarZTest and env.WarZTest.Destroy then env.WarZTest.Destroy() end
-local VERSION="3.1.1"
+local VERSION="3.1.2"
 local registry=env.UniversalHubRegistry or {Places={},Universes={}}
 local extension=(registry.Places or {})[game.PlaceId] or (registry.Universes or {})[game.GameId]
 local config={speed=32,jump=85,flySpeed=45,espDistance=1000,teamCheck=true,
@@ -17,7 +17,8 @@ local config={speed=32,jump=85,flySpeed=45,espDistance=1000,teamCheck=true,
 local defaults={}
 for k,v in pairs(config) do defaults[k]=v end
 defaults.waypoints={}
-local bounds={speed={8,150},jump={10,200},flySpeed={5,150},espDistance={50,5000},
+-- Speed has no gameplay cap; retain a finite float32 representation boundary.
+local bounds={speed={0,3.402823e38},jump={10,200},flySpeed={5,150},espDistance={50,5000},
     espColor={1,4},buttonScale={.8,1.5},slot={1,5},panelX={0,1},panelY={0,1},
     menuX={0,1},menuY={0,1},upX={0,1},upY={0,1},downX={0,1},downY={0,1}}
 local state={}
@@ -63,7 +64,7 @@ local function loadSettings(silent)
     end
     for k,limit in pairs(bounds) do
         local value=data.settings[k]
-        if finite(value) then
+        if finite(value) and (k~="speed" or value<=limit[2]) then
             value=math.clamp(value,limit[1],limit[2])
             if k=="slot" or k=="espColor" then value=math.floor(value) end
             config[k]=value
@@ -258,6 +259,9 @@ local function number(page,key,name,description,iconKey,step,suffix)
     local plus=button("+",f,UDim2.fromOffset(44,44),UDim2.fromOffset(186,86))
     local function refresh() input.Text=string.format("%g",config[key])..(suffix or "") end
     local function assign(value)
+        if key=="speed" and finite(value) and value>bounds.speed[2] then
+            notify("ความเร็วเกินช่วงตัวเลขที่ระบบรองรับ") refresh() return
+        end
         if finite(value) then
             value=math.clamp(value,bounds[key][1],bounds[key][2])
             if key=="slot" or key=="espColor" then value=math.floor(value) end
@@ -401,7 +405,7 @@ end
 toggle("move","speed","วิ่งเร็ว","ปรับความเร็วด้านล่าง เกมอาจจำกัดค่านี้","run",function(on)
     if not on then for hum,v in pairs(originals) do if hum.Parent then hum.WalkSpeed=v.speed end end end
 end)
-number("move","speed","ความเร็ววิ่ง","ใส่ตัวเลขหรือกด − / +","gauge",4)
+number("move","speed","ความเร็ววิ่ง","กรอกค่าเกิน 150 ได้ • ไม่รับค่าอนันต์","gauge",4)
 toggle("move","fly","บิน","เดินด้วยจอยหรือ WASD ใช้ปุ่มขึ้นและลง","wing",function(on)
     mutuallyExclusive("fly",on) up.Visible=on down.Visible=on vertical=0
 end)
@@ -606,7 +610,7 @@ action("settings","ข้อมูลสคริปต์และแมพ","�
     logText.Text="ยูนิเวอร์แซล ฮับ รุ่น "..VERSION.."\nแมพ: "..game.PlaceId.."\nจักรวาล: "..game.GameId..
         "\nโมดูล: "..(extension and tostring(extension.Name or "เฉพาะแมพ") or "ฐานทั่วไป")..
         "\nบันทึกไฟล์: "..(folderCap and "พร้อมใช้" or "หน่วยความจำชั่วคราว")..
-        "\nอัปเดต: ถอดระบบล่องหนแบบร่างจำลองออกแล้ว"
+        "\nอัปเดต: ปลดเพดานวิ่งเร็ว 150 และตรวจค่าตัวเลข"
     overlay.Visible=true
 end)
 local api={}
