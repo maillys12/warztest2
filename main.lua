@@ -8,7 +8,7 @@ local LP=assert(Players.LocalPlayer,"ต้องเรียกจากฝั�
 local env=(getgenv and getgenv()) or _G
 if env.UniversalHub and env.UniversalHub.Destroy then env.UniversalHub.Destroy() end
 if env.WarZTest and env.WarZTest.Destroy then env.WarZTest.Destroy() end
-local VERSION="3.3.0"
+local VERSION="3.3.1"
 local buildInfo=env.UniversalHubBuildInfo
 if type(buildInfo)~="table" or buildInfo.Version~=VERSION then buildInfo=nil end
 local registry=env.UniversalHubRegistry or {Places={},Universes={}}
@@ -22,8 +22,10 @@ local config={speed=32,jump=85,flySpeed=45,espDistance=1000,espScale=1,espLayout
 local defaults={}
 for k,v in pairs(config) do defaults[k]=v end
 defaults.waypoints={}
--- Speed has no gameplay cap; retain a finite float32 representation boundary.
-local bounds={speed={0,3.402823e38},jump={10,200},flySpeed={5,150},espDistance={50,5000},espScale={.8,1.8},
+-- Movement values have no gameplay cap; preserve finite native representation.
+local MAX_NATIVE_FLOAT=3.402823e38
+local movementNumbers={speed=true,jump=true,flySpeed=true}
+local bounds={speed={0,MAX_NATIVE_FLOAT},jump={0,MAX_NATIVE_FLOAT},flySpeed={0,MAX_NATIVE_FLOAT},espDistance={50,5000},espScale={.8,1.8},
     espColor={1,4},buttonScale={.8,1.5},slot={1,5},panelX={0,1},panelY={0,1},
     menuX={0,1},menuY={0,1},upX={0,1},upY={0,1},downX={0,1},downY={0,1},
     clickCPS={1,30},clickMode={1,2},clickPointX={0,1},clickPointY={0,1},
@@ -74,7 +76,7 @@ local function loadSettings(silent)
     end
     for k,limit in pairs(bounds) do
         local value=data.settings[k]
-        if finite(value) and (k~="speed" or value<=limit[2]) then
+        if finite(value) and (not movementNumbers[k] or value<=limit[2]) then
             value=math.clamp(value,limit[1],limit[2])
             if k=="slot" or k=="espColor" or k=="clickMode" or k=="rejoinAttempts" then value=math.floor(value) end
             config[k]=value
@@ -287,8 +289,8 @@ local function number(page,key,name,description,iconKey,step,suffix)
     local plus=button("+",f,UDim2.fromOffset(44,44),UDim2.fromOffset(186,86))
     local function refresh() input.Text=string.format("%g",config[key])..(suffix or "") end
     local function assign(value)
-        if key=="speed" and finite(value) and value>bounds.speed[2] then
-            notify("ความเร็วเกินช่วงตัวเลขที่ระบบรองรับ") refresh() return
+        if movementNumbers[key] and finite(value) and value>bounds[key][2] then
+            notify("ค่าเกินช่วงตัวเลขที่ระบบรองรับ") refresh() return
         end
         if finite(value) then
             value=math.clamp(value,bounds[key][1],bounds[key][2])
@@ -689,11 +691,11 @@ number("move","speed","ความเร็ววิ่ง","กรอกค่
 toggle("move","fly","บิน","เดินด้วยจอยหรือ WASD ใช้ปุ่มขึ้นและลง","wing",function(on)
     mutuallyExclusive("fly",on) up.Visible=on down.Visible=on vertical=0
 end)
-number("move","flySpeed","ความเร็วบิน","ปรับความเร็วขณะบิน","wingSpeed",5)
+number("move","flySpeed","ความเร็วบิน","กรอกค่าเกิน 150 ได้ • ไม่รับค่าอนันต์","wingSpeed",5)
 toggle("move","jump","กระโดดสูง","รองรับเกมที่ใช้ JumpPower หรือ JumpHeight","jump",function(on)
     if not on then for hum,v in pairs(originals) do if hum.Parent then hum.JumpPower=v.power hum.JumpHeight=v.height end end end
 end)
-number("move","jump","พลังการกระโดด","ใช้ค่าพลังและแปลงเป็นความสูงตามแรงโน้มถ่วง","height",5)
+number("move","jump","พลังการกระโดด","กรอกค่าเกิน 200 ได้ • แปลงเป็นความสูงตามแรงโน้มถ่วง","height",5)
 toggle("move","infiniteJump","กระโดดกลางอากาศ","กดกระโดดซ้ำได้ขณะลอยอยู่","doubleJump")
 toggle("move","noclip","เดินทะลุสิ่งกีดขวาง","ปิดการชนของตัวละครฝั่งเครื่องนี้","wall",function(on) if not on then restoreCollision() end end)
 toggle("move","hover","ลอยตัวอยู่กับที่","ยึดตำแหน่งกลางอากาศ เปิดแล้วจะหยุดบิน","hover",function(on) mutuallyExclusive("hover",on) end)
@@ -1025,7 +1027,7 @@ action("settings","ข้อมูลสคริปต์และแมพ","�
         "\nรหัสไฟล์: "..(buildInfo and buildInfo.Commit or "เรียกไฟล์หลักโดยตรง")..
         "\nเวลาโหลด: "..(buildInfo and buildInfo.LoadedAt or "ไม่ได้ตรวจผ่าน Loader ล่าสุด")..
         "\nบันทึกไฟล์: "..(folderCap and "พร้อมใช้" or "หน่วยความจำชั่วคราว")..
-        "\nอัปเดต: หน้าเลือกแมพ ค้นหา รายการโปรด และใช้ล่าสุด"
+        "\nอัปเดต: ปลดเพดานพลังการกระโดดและความเร็วบิน"
     overlay.Visible=true
 end)
 local api={}
@@ -1053,7 +1055,7 @@ local function movement()
     if state.speed then hum.WalkSpeed=config.speed end
     if state.jump then
         if hum.UseJumpPower then hum.JumpPower=config.jump
-        else hum.JumpHeight=config.jump^2/(2*math.max(workspace.Gravity,1)) end
+        else hum.JumpHeight=math.min(MAX_NATIVE_FLOAT,config.jump^2/(2*math.max(workspace.Gravity,1))) end
     end
     if state.fly or state.hover then
         if flightRoot~=root then
@@ -1467,6 +1469,7 @@ local function buildMapSelector()
 end
 buildMapSelector()
 return api
+
 
 
 
