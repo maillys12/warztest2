@@ -1,7 +1,7 @@
 {
   "private": true,
   "scripts": {
-    "test": "node verify.cjs"
+    "test": "node verify.cjs && node loader-test.cjs"
   },
   "dependencies": {
     "fengari": "0.1.5",
