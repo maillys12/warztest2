@@ -239,6 +239,26 @@ function runUniversalTests(api)
     api.SetFeature("esp",true) tick()
     local markers=0 for _,o in ipairs(objects) do if o.ClassName=="Highlight" and not o._destroyed then markers=markers+1 end end
     assert(markers==1)
+    local name,stats,fill
+    for _,o in ipairs(objects) do
+        if not o._destroyed then
+            if o.Name=="ESPPlayerName" then name=o end
+            if o.Name=="ESPPlayerStats" then stats=o end
+            if o.Name=="ESPHealthFill" then fill=o end
+        end
+    end
+    assert(name and name.Text==enemy.DisplayName and name.TextSize>=20)
+    assert(stats and stats.Text:find("เลือด 80/100",1,true) and stats.Text:find("\n",1,true))
+    assert(fill and math.abs(fill.Size.X.Scale-.8)<.001)
+    numeric("ขนาดป้ายผู้เล่น").Text="1.5x" numeric("ขนาดป้ายผู้เล่น").FocusLost:Fire()
+    enemy.Character.Humanoid.Health=20 tick()
+    assert(name.TextSize==30 and math.abs(fill.Size.X.Scale-.2)<.001)
+    rowButton("แสดงชื่อ").Activated:Fire() tick() assert(not name.Visible)
+    rowButton("แสดงพลังชีวิต").Activated:Fire() tick() assert(not fill.Parent.Visible)
+    rowButton("แสดงระยะทาง").Activated:Fire() tick() assert(not stats.Parent.Parent.Enabled)
+    rowButton("แสดงชื่อ").Activated:Fire()
+    rowButton("แสดงพลังชีวิต").Activated:Fire()
+    rowButton("แสดงระยะทาง").Activated:Fire()
     api.SetFeature("esp",false)
     for _,o in ipairs(objects) do if o.ClassName=="Highlight" then assert(o._destroyed) end end
     api.SetFeature("tapTeleport",true)
@@ -261,3 +281,4 @@ function runUniversalTests(api)
     print("PASS: waypoint roundtrip, touch teleport, settings bounds/load/bad JSON, ESP cleanup")
     print("PASS: rejoin/hop requests, respawn, tabs/layout at five viewports, minimize/unload")
 end
+
