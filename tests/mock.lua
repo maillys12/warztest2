@@ -174,6 +174,10 @@ function rowButton(name)
     for _,o in ipairs(objects) do if not o._destroyed and o.Parent==parent and o:IsA("TextButton") then return o end end
     error("No button: "..name)
 end
+function byName(value)
+    for _,o in ipairs(objects) do if not o._destroyed and o.Name==value then return o end end
+    error("Missing instance: "..value)
+end
 function numeric(name)
     local parent=byText(name).Parent
     for _,o in ipairs(objects) do if o.Parent==parent and o:IsA("TextBox") then return o end end
@@ -190,6 +194,8 @@ function activeConnections()
 end
 function runUniversalTests(api)
     assert(api.PlaceId==123 and api.GameId==456)
+    assert(byName("MapSelector").Visible)
+    assert(not api.SetFeature("speed",true),"feature enabled before map selection")
     local gui=environment.UniversalHub
     local screen
     for _,o in ipairs(objects) do if o.Name=="UniversalHub" then screen=o end end
@@ -198,7 +204,33 @@ function runUniversalTests(api)
         viewport=Vector2.new(size[1],size[2])
         screen:GetPropertyChangedSignal("AbsoluteSize"):Fire()
         assert(panel.AbsoluteSize.X<=size[1] and panel.AbsoluteSize.Y<=size[2])
+        local grid=byName("MapGrid")
+        for _,o in ipairs(objects) do
+            if not o._destroyed and o.Parent==grid and o.ClassName=="UIGridLayout" then
+                assert(o.FillDirectionMaxCells==(size[1]>=624 and 2 or 1),"map grid column breakpoint")
+            end
+        end
     end
+    byName("FavoriteMap_place:123").Activated:Fire()
+    byName("MapFilter_favorites").Activated:Fire()
+    assert(byName("MapCard_place:123"))
+    byName("FavoriteMap_place:123").Activated:Fire()
+    assert(byName("MapEmptyState").Visible)
+    byName("MapFilter_all").Activated:Fire()
+    local search=byName("MapSearch")
+    search.Text="no matching map" search:GetPropertyChangedSignal("Text"):Fire()
+    assert(byName("MapEmptyState").Visible)
+    search.Text="universal" search:GetPropertyChangedSignal("Text"):Fire()
+    assert(byName("MapCard_universal") and not byName("MapEmptyState").Visible)
+    search.Text="" search:GetPropertyChangedSignal("Text"):Fire()
+    byName("LaunchUniversal").Activated:Fire()
+    assert(not byName("MapSelector").Visible)
+    api.SetFeature("speed",true) tick()
+    api.ShowSelector()
+    assert(hum.WalkSpeed==16 and byName("MapSelector").Visible)
+    byName("MapFilter_recent").Activated:Fire()
+    assert(byName("MapCard_universal"))
+    byName("OpenMap_universal").Activated:Fire()
     byText("ตำแหน่ง").Activated:Fire()
     assert(byText("ช่องจุดหมาย").Parent.Parent.Visible)
     assert(not byText("วิ่งเร็ว").Parent.Parent.Visible)
@@ -450,5 +482,6 @@ function runUniversalTests(api)
     print("PASS: rejoin/hop requests, respawn, tabs/layout at five viewports, minimize/unload")
     print("PASS: visible draggable click target, touch filtering, confirm/cancel, pause status, rate cap, saved point, hold mode, input errors and cleanup")
     print("PASS: auto-rejoin delay/dedupe, warning filter, same/new server, bounded failures, polling, permissions, cancellation and unload")
+    print("PASS: map selector first, activation gate, search, favorite/empty/recent lists and return reset")
 end
 
