@@ -8,7 +8,7 @@ local LP=assert(Players.LocalPlayer,"ต้องเรียกจากฝั�
 local env=(getgenv and getgenv()) or _G
 if env.UniversalHub and env.UniversalHub.Destroy then env.UniversalHub.Destroy() end
 if env.WarZTest and env.WarZTest.Destroy then env.WarZTest.Destroy() end
-local VERSION="3.3.2"
+local VERSION="3.4.0"
 local buildInfo=env.UniversalHubBuildInfo
 if type(buildInfo)~="table" or buildInfo.Version~=VERSION then buildInfo=nil end
 local registry=env.UniversalHubRegistry or {Places={},Universes={}}
@@ -110,9 +110,9 @@ local function saveSettings()
         notify("บันทึกค่าและจุดหมายแยกแมพแล้ว")
     else notify("บันทึกชั่วคราวแล้ว • ตัวรันไม่มีระบบไฟล์") end
 end
-local C={bg=Color3.fromRGB(13,18,29),card=Color3.fromRGB(24,33,49),
-    accent=Color3.fromRGB(73,218,184),text=Color3.fromRGB(239,245,255),muted=Color3.fromRGB(169,185,206)}
-local function round(o,n) new("UICorner",{CornerRadius=UDim.new(0,n or 12)},o) end
+local C={bg=Color3.fromRGB(13,16,22),card=Color3.fromRGB(21,26,35),
+    accent=Color3.fromRGB(55,100,204),text=Color3.fromRGB(235,240,248),muted=Color3.fromRGB(154,166,185),icon=Color3.fromRGB(139,171,236)}
+local function round(o,n) new("UICorner",{CornerRadius=UDim.new(0,n or 8)},o) end
 local function text(value,parent,size,pos,n)
     return new("TextLabel",{Text=value,Size=size,Position=pos,Font=Enum.Font.SourceSans,
         TextSize=n or 17,TextColor3=C.text,BackgroundTransparency=1,TextWrapped=true,
@@ -120,7 +120,7 @@ local function text(value,parent,size,pos,n)
 end
 local function button(value,parent,size,pos)
     local o=new("TextButton",{Text=value,Size=size,Position=pos,Font=Enum.Font.SourceSansSemibold,
-        TextSize=17,TextColor3=C.text,BackgroundColor3=Color3.fromRGB(39,52,73),
+        TextSize=17,TextColor3=C.text,BackgroundColor3=Color3.fromRGB(32,40,54),
         BorderSizePixel=0,TextWrapped=true,RichText=false},parent)
     round(o) return o
 end
@@ -171,7 +171,7 @@ local function icon(key,parent,pos,size)
             local x1,y1,x2,y2=path[i]*size,path[i+1]*size,path[i+2]*size,path[i+3]*size
             local dx,dy=x2-x1,y2-y1
             local segment=new("Frame",{AnchorPoint=Vector2.new(.5,.5),BorderSizePixel=0,
-                BackgroundColor3=C.accent,Size=UDim2.fromOffset(math.max(2,math.sqrt(dx*dx+dy*dy)),2),
+                BackgroundColor3=C.icon,Size=UDim2.fromOffset(math.max(2,math.sqrt(dx*dx+dy*dy)),2),
                 Position=UDim2.fromOffset((x1+x2)/2,(y1+y2)/2),Rotation=math.deg(math.atan2(dy,dx))},box)
             round(segment,2)
         end
@@ -181,12 +181,16 @@ local gui=own(new("ScreenGui",{Name="UniversalHub",ResetOnSpawn=false,DisplayOrd
     ZIndexBehavior=Enum.ZIndexBehavior.Sibling,IgnoreGuiInset=false},LP:WaitForChild("PlayerGui")))
 local panel=new("Frame",{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(config.panelX,config.panelY),
     Size=UDim2.fromOffset(660,580),BackgroundColor3=C.bg,BorderSizePixel=0,ClipsDescendants=true},gui)
-round(panel,20)
+round(panel,14)
 new("UIStroke",{Color=Color3.fromRGB(53,74,98)},panel)
 local logo=new("Frame",{Position=UDim2.fromOffset(16,16),Size=UDim2.fromOffset(42,42),BackgroundColor3=C.accent,BorderSizePixel=0},panel)
-round(logo,13)
-local logoText=text("U",logo,UDim2.fromScale(1,1),UDim2.new(),26)
-logoText.TextColor3=C.bg logoText.TextXAlignment=Enum.TextXAlignment.Center
+round(logo,10)
+logo.BackgroundColor3=Color3.fromRGB(23,33,52)
+for index=1,3 do
+    local layer=new("Frame",{Size=UDim2.fromOffset(18,12),Position=UDim2.fromOffset(12,8+index*5),
+        BackgroundColor3=Color3.fromRGB(31+index*10,52+index*15,94+index*25),BorderSizePixel=0,Rotation=-18},logo)
+    round(layer,3)
+end
 local title=text("ศูนย์ควบคุม",panel,UDim2.new(1,-210,0,32),UDim2.fromOffset(70,8),22)
 title.Active=true title.Font=Enum.Font.SourceSansBold
 local sub=text("ฐานร่วมทุกแมพ • รุ่น "..VERSION,panel,UDim2.new(1,-210,0,28),UDim2.fromOffset(70,38),14)
@@ -202,7 +206,7 @@ local function selectTab(key)
     for name,page in pairs(pages) do
         page.Visible=name==key
         tabButtons[name].BackgroundColor3=name==key and C.accent or C.card
-        tabButtons[name].TextColor3=name==key and C.bg or C.muted
+        tabButtons[name].TextColor3=name==key and C.text or C.muted
     end
 end
 local function addPage(key,name)
@@ -224,19 +228,19 @@ local orders={}
 local function card(page,name,description,key,height)
     assert(pages[page],"ไม่มีหมวด")
     orders[page]=(orders[page] or 0)+1
-    local f=new("Frame",{Size=UDim2.new(1,0,0,height or 108),BackgroundColor3=C.card,
+    local f=new("Frame",{Size=UDim2.new(1,0,0,height or 96),BackgroundColor3=C.card,
         BorderSizePixel=0,LayoutOrder=orders[page]},pages[page])
-    round(f,14) icon(key,f,UDim2.fromOffset(12,14),22)
-    local heading=text(name,f,UDim2.new(1,-150,0,44),UDim2.fromOffset(44,4),18)
+    round(f,10) icon(key,f,UDim2.fromOffset(12,14),22)
+    local heading=text(name,f,UDim2.new(1,-150,0,44),UDim2.fromOffset(44,4),17)
     heading.Font=Enum.Font.SourceSansSemibold
-    local desc=text(description,f,UDim2.new(1,-150,0,54),UDim2.fromOffset(44,48),14)
+    local desc=text(description,f,UDim2.new(1,-150,0,40),UDim2.fromOffset(44,48),13)
     desc.TextColor3=C.muted
     return f,heading,desc
 end
 local function paint(b,on)
     b.Text=on and "เปิด" or "ปิด"
-    b.BackgroundColor3=on and C.accent or Color3.fromRGB(39,52,73)
-    b.TextColor3=on and C.bg or C.text
+    b.BackgroundColor3=on and C.accent or Color3.fromRGB(32,40,54)
+    b.TextColor3=C.text
 end
 local function set(name,value)
     local f=assert(features[name],"ไม่มีฟีเจอร์")
@@ -268,14 +272,14 @@ local function action(page,name,description,key,caption,callback)
     return b
 end
 local function number(page,key,name,description,iconKey,step,suffix)
-    local f,h,d=card(page,name,description,iconKey,140)
+    local f,h,d=card(page,name,description,iconKey,128)
     h.Size=UDim2.new(1,-56,0,36) d.Size=UDim2.new(1,-56,0,38) d.Position=UDim2.fromOffset(44,38)
-    local minus=button("−",f,UDim2.fromOffset(44,44),UDim2.fromOffset(44,86))
-    local input=new("TextBox",{Position=UDim2.fromOffset(94,86),Size=UDim2.fromOffset(86,44),
+    local minus=button("−",f,UDim2.fromOffset(44,44),UDim2.fromOffset(44,76))
+    local input=new("TextBox",{Position=UDim2.fromOffset(94,76),Size=UDim2.fromOffset(86,44),
         BackgroundColor3=Color3.fromRGB(35,47,65),TextColor3=C.text,BorderSizePixel=0,
         Font=Enum.Font.SourceSans,TextSize=18,ClearTextOnFocus=false,RichText=false},f)
     round(input)
-    local plus=button("+",f,UDim2.fromOffset(44,44),UDim2.fromOffset(186,86))
+    local plus=button("+",f,UDim2.fromOffset(44,44),UDim2.fromOffset(186,76))
     local function refresh() input.Text=string.format("%g",config[key])..(suffix or "") end
     local function assign(value)
         if movementNumbers[key] and finite(value) and value>bounds[key][2] then
@@ -511,7 +515,7 @@ action("position","ลบจุดหมาย","ลบเฉพาะช่อ�
     config.waypoints[tostring(config.slot)]=nil saveSettings()
 end)
 local markers={}
-local palette={C.accent,Color3.fromRGB(255,185,75),Color3.fromRGB(126,166,255),Color3.fromRGB(245,128,181)}
+local palette={Color3.fromRGB(73,218,184),Color3.fromRGB(255,185,75),Color3.fromRGB(126,166,255),Color3.fromRGB(245,128,181)}
 local function removeMarker(player)
     local m=markers[player]
     if m then m.highlight:Destroy() m.tag:Destroy() markers[player]=nil end
@@ -748,7 +752,7 @@ action("settings","ค่าเริ่มต้น","ปิดระบบแ�
     notify("คืนค่าเริ่มต้นแล้ว • กดบันทึกหากต้องการเขียนทับไฟล์เดิม")
 end)
 local overlay=new("Frame",{Size=UDim2.fromScale(1,1),BackgroundColor3=C.bg,BorderSizePixel=0,Visible=false,ZIndex=10},panel)
-round(overlay,20)
+round(overlay,14)
 local logClose=button("กลับ",overlay,UDim2.fromOffset(64,44),UDim2.new(1,-80,0,14))
 logClose.ZIndex=11
 text("ประวัติสถานะ",overlay,UDim2.new(1,-110,0,44),UDim2.fromOffset(16,14),21).ZIndex=11
@@ -766,7 +770,7 @@ action("settings","ข้อมูลสคริปต์และแมพ","�
         "\nรหัสไฟล์: "..(buildInfo and buildInfo.Commit or "เรียกไฟล์หลักโดยตรง")..
         "\nเวลาโหลด: "..(buildInfo and buildInfo.LoadedAt or "ไม่ได้ตรวจผ่าน Loader ล่าสุด")..
         "\nบันทึกไฟล์: "..(folderCap and "พร้อมใช้" or "หน่วยความจำชั่วคราว")..
-        "\nอัปเดต: ถอดระบบออโต้คลิกทั้งหมด"
+        "\nอัปเดต: ออกแบบ UI ใหม่และแสดงเฉพาะแมพที่รองรับ"
     overlay.Visible=true
 end)
 local api={}
@@ -929,52 +933,78 @@ local function buildMapSelector()
     local currentId=(registry.Places or {})[game.PlaceId] and "place:"..game.PlaceId or
         ((registry.Universes or {})[game.GameId] and "universe:"..game.GameId or "place:"..game.PlaceId)
     local current={id=currentId,name=extension and tostring(extension.Name or "แมพปัจจุบัน") or "แมพ #"..game.PlaceId,
-        entry=extension,placeId=game.PlaceId,current=true,ready=moduleReady(extension)}
-    local records={current}
+        entry=extension,placeId=game.PlaceId,universeId=game.GameId,current=true,ready=moduleReady(extension)}
+    local records={}
+    if current.ready then table.insert(records,current) end
     local universal={id="universal",name="Universal",base=true,ready=true,
         description="ระบบพื้นฐานร่วม ใช้กับแมพที่กำลังเล่น"}
-    table.insert(records,universal)
     for id,item in pairs(registry.Places or {}) do
-        if validPlace(id) and id~=game.PlaceId and type(item)=="table" and #records<200 then
+        if validPlace(id) and id~=game.PlaceId and moduleReady(item) and #records<200 then
             table.insert(records,{id="place:"..id,name=tostring(item.Name or "แมพ #"..id),
-                placeId=id,entry=item,ready=moduleReady(item)})
+                placeId=id,universeId=validPlace(item.UniverseId) and item.UniverseId or nil,entry=item,ready=true})
         end
     end
     for id,item in pairs(registry.Universes or {}) do
-        if validPlace(id) and id~=game.GameId and type(item)=="table" and #records<200 then
+        if validPlace(id) and id~=game.GameId and moduleReady(item) and #records<200 then
             table.insert(records,{id="universe:"..id,name=tostring(item.Name or "จักรวาล #"..id),
-                placeId=validPlace(item.PlaceId) and item.PlaceId or nil,entry=item,ready=moduleReady(item)})
+                placeId=validPlace(item.PlaceId) and item.PlaceId or nil,universeId=id,entry=item,ready=true})
         end
     end
-    local banner=new("Frame",{Size=UDim2.new(1,0,0,88),BackgroundColor3=C.card,BorderSizePixel=0,LayoutOrder=1},scroll)
-    round(banner,14)
-    local currentName=text("กำลังเล่น: "..current.name,banner,UDim2.new(1,-172,0,42),UDim2.fromOffset(12,4),18)
-    currentName.Font=Enum.Font.SourceSansSemibold
-    local currentState=text(current.ready and "มีโมดูลพร้อมใช้งาน" or "ใช้ระบบพื้นฐานได้",banner,
-        UDim2.new(1,-172,0,32),UDim2.fromOffset(12,46),14)
+    local banner=new("Frame",{Name="CurrentMapContext",Size=UDim2.new(1,0,0,80),
+        BackgroundColor3=C.card,BorderSizePixel=0,LayoutOrder=1},scroll)
+    round(banner,10)
+    local currentIcon=new("ImageLabel",{Position=UDim2.fromOffset(12,12),Size=UDim2.fromOffset(56,56),
+        BackgroundColor3=Color3.fromRGB(32,40,54),BorderSizePixel=0,ScaleType=Enum.ScaleType.Crop,
+        Image="rbxthumb://type=GameIcon&id="..game.GameId.."&w=150&h=150"},banner)
+    round(currentIcon,8)
+    local currentName=text("กำลังเล่น: "..current.name,banner,UDim2.new(1,-94,0,32),UDim2.fromOffset(80,8),16)
+    currentName.Font=Enum.Font.SourceSansSemibold currentName.TextTruncate=Enum.TextTruncate.AtEnd
+    currentName.TextWrapped=false
+    local currentState=text(current.ready and "มีระบบเฉพาะพร้อมใช้งาน" or "แมพนี้ยังไม่มีระบบเฉพาะ",banner,
+        UDim2.new(1,-94,0,28),UDim2.fromOffset(80,42),14)
     currentState.TextColor3=C.muted
-    local currentLaunch=button(current.ready and "เปิดแมพนี้" or "เปิด Universal",banner,
-        UDim2.fromOffset(142,48),UDim2.new(1,-154,.5,-24))
-    currentLaunch.Name="LaunchCurrentMap"
-    currentLaunch.BackgroundColor3=C.accent currentLaunch.TextColor3=C.bg
-    local search=new("TextBox",{Name="MapSearch",Size=UDim2.new(1,0,0,48),Text="",PlaceholderText="ค้นหาชื่อแมพ...",
+    local currentLaunch=button("เปิดแมพนี้",banner,UDim2.fromOffset(136,44),UDim2.new(1,-148,.5,-22))
+    currentLaunch.Name="LaunchCurrentMap" currentLaunch.Visible=current.ready
+    currentLaunch.BackgroundColor3=C.accent currentLaunch.TextColor3=C.text
+    local hero=new("Frame",{Name="UniversalEntry",Size=UDim2.new(1,0,0,164),
+        BackgroundColor3=Color3.fromRGB(19,29,48),BorderSizePixel=0,LayoutOrder=2},scroll)
+    round(hero,12)
+    new("UIStroke",{Color=Color3.fromRGB(43,62,94),Thickness=1},hero)
+    local heroHeading=text("ระบบพื้นฐาน Universal",hero,UDim2.new(1,-176,0,34),UDim2.fromOffset(20,10),23)
+    heroHeading.Font=Enum.Font.SourceSansSemibold
+    local heroDescription=text("การเคลื่อนที่ · ตำแหน่ง · ESP · เซิร์ฟเวอร์",hero,
+        UDim2.new(1,-176,0,46),UDim2.fromOffset(20,46),15)
+    heroDescription.TextColor3=C.muted
+    local universalLaunch=button("เปิด Universal",hero,UDim2.fromOffset(170,44),UDim2.fromOffset(20,108))
+    universalLaunch.Name="LaunchUniversal" universalLaunch.BackgroundColor3=C.accent universalLaunch.TextColor3=C.text
+    local illustration=new("Frame",{Position=UDim2.new(1,-146,0,20),Size=UDim2.fromOffset(118,118),
+        BackgroundTransparency=1},hero)
+    for index=1,3 do
+        local square=new("Frame",{Position=UDim2.fromOffset(24,12+index*17),Size=UDim2.fromOffset(66,38),
+            Rotation=-18,BackgroundColor3=Color3.fromRGB(22+index*8,40+index*13,72+index*23),
+            BackgroundTransparency=.2,BorderSizePixel=0},illustration)
+        round(square,7) new("UIStroke",{Color=Color3.fromRGB(65,88,131),Transparency=.3},square)
+    end
+    local sectionHeading=text("แมพที่รองรับ  /  "..#records,scroll,UDim2.new(1,0,0,32),UDim2.new(),18)
+    sectionHeading.Font=Enum.Font.SourceSansSemibold sectionHeading.LayoutOrder=3
+    local search=new("TextBox",{Name="MapSearch",Size=UDim2.new(1,0,0,44),Text="",PlaceholderText="ค้นหาแมพที่รองรับ",
         PlaceholderColor3=C.muted,ClearTextOnFocus=false,BackgroundColor3=C.card,TextColor3=C.text,
-        Font=Enum.Font.SourceSans,TextSize=18,BorderSizePixel=0,RichText=false,LayoutOrder=2},scroll)
-    round(search,12)
-    local filterRow=new("Frame",{Size=UDim2.new(1,0,0,46),BackgroundTransparency=1,LayoutOrder=3},scroll)
+        Font=Enum.Font.SourceSans,TextSize=16,BorderSizePixel=0,RichText=false,LayoutOrder=4},scroll)
+    round(search,8)
+    local filterRow=new("Frame",{Size=UDim2.new(1,0,0,44),BackgroundTransparency=1,LayoutOrder=5},scroll)
     new("UIListLayout",{FillDirection=Enum.FillDirection.Horizontal,Padding=UDim.new(0,6)},filterRow)
+    search.Visible=#records>0 filterRow.Visible=#records>0
     local filter="all"
     local filterButtons={}
-    local grid=new("Frame",{Name="MapGrid",Size=UDim2.new(1,0,0,0),BackgroundTransparency=1,LayoutOrder=4},scroll)
+    local grid=new("Frame",{Name="MapGrid",Size=UDim2.new(1,0,0,0),BackgroundTransparency=1,LayoutOrder=6},scroll)
     local gridLayout=new("UIGridLayout",{CellPadding=UDim2.fromOffset(12,12),SortOrder=Enum.SortOrder.LayoutOrder},grid)
-    local empty=text("ไม่พบแมพในรายการนี้",scroll,UDim2.new(1,0,0,48),UDim2.new(),17)
-    empty.Name="MapEmptyState" empty.LayoutOrder=5 empty.Visible=false empty.TextXAlignment=Enum.TextXAlignment.Center
-    local universalLaunch=button("ใช้ระบบพื้นฐาน Universal",scroll,UDim2.new(1,0,0,48),UDim2.new())
-    universalLaunch.LayoutOrder=6 universalLaunch.Name="LaunchUniversal"
-    local info=text("ทะเบียนยังไม่มีแมพเฉพาะเพิ่มเติม • เพิ่มแมพจริงได้ภายหลัง",scroll,
-        UDim2.new(1,0,0,48),UDim2.new(),14)
-    info.LayoutOrder=7 info.TextColor3=C.muted
-    if #records>2 or current.ready then info.Text="เลือกแมพปัจจุบัน หรือดูรายละเอียดแมพอื่นก่อนเข้าเกม" end
+    local empty=text(#records==0 and "ยังไม่มีระบบเฉพาะแมพพร้อมใช้งาน\nใช้ระบบพื้นฐานด้านบนได้ทันที" or "ไม่พบแมพในรายการนี้",
+        scroll,UDim2.new(1,0,0,72),UDim2.new(),16)
+    empty.Name="MapEmptyState" empty.LayoutOrder=7 empty.Visible=false empty.TextColor3=C.muted
+    empty.TextXAlignment=Enum.TextXAlignment.Center
+    local info=text("รายการนี้แสดงเฉพาะแมพที่มีระบบเฉพาะพร้อมใช้",scroll,
+        UDim2.new(1,0,0,36),UDim2.new(),13)
+    info.LayoutOrder=8 info.TextColor3=C.muted
     local detail=new("Frame",{Name="MapDetails",Size=UDim2.fromScale(1,1),BackgroundColor3=C.bg,
         BorderSizePixel=0,Visible=false,ZIndex=30},root)
     local detailScroll=new("ScrollingFrame",{Position=UDim2.fromOffset(14,0),Size=UDim2.new(1,-28,1,0),
@@ -998,7 +1028,15 @@ local function buildMapSelector()
         cards={}
     end
     local function relayout()
-        local columns=panel.AbsoluteSize.X>=600 and 2 or 1
+        local wide=panel.AbsoluteSize.X>=600
+        local columns=wide and 2 or 1
+        illustration.Visible=wide
+        banner.Size=UDim2.new(1,0,0,current.ready and not wide and 124 or 80)
+        currentLaunch.Position=wide and UDim2.new(1,-148,.5,-22) or UDim2.new(1,-148,1,-52)
+        heroHeading.Size=UDim2.new(1,wide and -176 or -40,0,34)
+        heroDescription.Size=UDim2.new(1,wide and -176 or -40,0,46)
+        currentName.Size=UDim2.new(1,current.ready and wide and -240 or -94,0,32)
+        currentState.Size=UDim2.new(1,current.ready and wide and -240 or -94,0,28)
         gridLayout.FillDirectionMaxCells=columns
         gridLayout.CellSize=UDim2.new(1/columns,-12*(columns-1)/columns,0,248)
         grid.Size=UDim2.new(1,0,0,visibleCount>0 and math.ceil(visibleCount/columns)*260-12 or 0)
@@ -1094,14 +1132,14 @@ local function buildMapSelector()
         dragMode=false
         title.Text="เลือกแมพ" sub.Text="สคริปต์เดียว • รุ่น "..VERSION
         render() clampPanel()
-        notify("เลือกแมพปัจจุบัน หรือเปิดระบบพื้นฐาน Universal")
+        notify("เลือกแมพที่รองรับ หรือเปิดระบบพื้นฐาน Universal")
     end
     local function showDetail(record)
         selectedRecord=record detail.Visible=true
         detailTitle.Text=record.name
         local statusText=record.base and "ระบบพื้นฐานพร้อมใช้" or
-            (record.ready and "โมดูลพร้อมใช้" or "โมดูลเฉพาะยังไม่พร้อม")
-        detailBody.Text=statusText.."\nรุ่นโมดูล: "..tostring(record.entry and record.entry.Version or "ยังไม่ระบุ")..
+            (record.ready and "ระบบพร้อมใช้งาน" or "ระบบเฉพาะยังไม่พร้อม")
+        detailBody.Text=statusText.."\nเวอร์ชัน: "..tostring(record.entry and record.entry.Version or "ยังไม่ระบุ")..
             "\n"..tostring(record.entry and record.entry.Description or record.description or "ใช้ระบบพื้นฐานร่วมกับโมดูลเฉพาะแมพ")..
             "\n\nการเลือกการ์ดไม่ย้ายเกม ต้องกดเข้าเกมนี้เพื่อยืนยัน"
         detailJoin.Text=(record.current or record.base) and "เปิดระบบ" or
@@ -1132,16 +1170,22 @@ local function buildMapSelector()
         visibleCount=#matches empty.Visible=visibleCount==0
         for index,record in ipairs(matches) do
             local f=new("Frame",{Name="MapCard_"..record.id,BackgroundColor3=C.card,BorderSizePixel=0,LayoutOrder=index},grid)
-            round(f,14) table.insert(cards,f)
+            round(f,10) table.insert(cards,f)
             local imageFrame=new("Frame",{Position=UDim2.fromOffset(10,10),Size=UDim2.new(1,-20,0,92),
-                BackgroundColor3=Color3.fromRGB(38,61,77),BorderSizePixel=0,ClipsDescendants=true},f)
-            round(imageFrame,10)
-            local fallback=text(record.base and "U" or "เกม",imageFrame,UDim2.fromScale(1,1),UDim2.new(),30)
-            fallback.TextColor3=C.accent fallback.TextXAlignment=Enum.TextXAlignment.Center
-            if record.placeId then
-                new("ImageLabel",{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,
-                    Image=tostring(record.entry and record.entry.Thumbnail or
-                    ("rbxthumb://type=GameIcon&id="..record.placeId.."&w=150&h=150")),ScaleType=Enum.ScaleType.Crop},imageFrame)
+                BackgroundColor3=Color3.fromRGB(27,35,49),BorderSizePixel=0,ClipsDescendants=true},f)
+            round(imageFrame,8)
+            icon("layout",imageFrame,UDim2.new(.5,-15,.5,-15),30)
+            local image
+            if record.entry and type(record.entry.Thumbnail)=="string" and record.entry.Thumbnail~="" then
+                image=record.entry.Thumbnail
+            elseif record.universeId then
+                image="rbxthumb://type=GameIcon&id="..record.universeId.."&w=150&h=150"
+            elseif record.placeId then
+                image="rbxthumb://type=Asset&id="..record.placeId.."&w=420&h=420"
+            end
+            if image then
+                new("ImageLabel",{Name="MapImage_"..record.id,Size=UDim2.fromScale(1,1),
+                    BackgroundTransparency=1,Image=image,ScaleType=Enum.ScaleType.Crop},imageFrame)
             end
             local heading=text(record.name,f,UDim2.new(1,-20,0,42),UDim2.fromOffset(10,106),18)
             heading.Font=Enum.Font.SourceSansSemibold heading.TextTruncate=Enum.TextTruncate.AtEnd
@@ -1149,7 +1193,7 @@ local function buildMapSelector()
                 (record.current and (record.ready and "แมพปัจจุบัน • พร้อมใช้" or "แมพปัจจุบัน • ฐานทั่วไป") or
                 (record.ready and "พร้อมใช้" or "กำลังพัฒนา"))
             local badge=text(stateText,f,UDim2.new(1,-20,0,28),UDim2.fromOffset(10,150),14)
-            badge.TextColor3=C.accent
+            badge.TextColor3=C.muted
             local open=button((record.current or record.base) and "เปิดระบบ" or "รายละเอียด",f,
                 UDim2.new(1,-76,0,46),UDim2.fromOffset(10,188))
             open.Name="OpenMap_"..record.id
@@ -1164,7 +1208,7 @@ local function buildMapSelector()
             end))
         end
         for key,b in pairs(filterButtons) do
-            b.BackgroundColor3=key==filter and C.accent or C.card b.TextColor3=key==filter and C.bg or C.muted
+            b.BackgroundColor3=key==filter and C.accent or C.card b.TextColor3=key==filter and C.text or C.muted
         end
         relayout()
     end
@@ -1207,6 +1251,7 @@ local function buildMapSelector()
 end
 buildMapSelector()
 return api
+
 
 
 
