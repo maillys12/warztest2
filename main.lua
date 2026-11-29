@@ -8,7 +8,7 @@ local LP=assert(Players.LocalPlayer,"ต้องเรียกจากฝั�
 local env=(getgenv and getgenv()) or _G
 if env.UniversalHub and env.UniversalHub.Destroy then env.UniversalHub.Destroy() end
 if env.WarZTest and env.WarZTest.Destroy then env.WarZTest.Destroy() end
-local VERSION="3.2.0"
+local VERSION="3.2.1"
 local buildInfo=env.UniversalHubBuildInfo
 if type(buildInfo)~="table" or buildInfo.Version~=VERSION then buildInfo=nil end
 local registry=env.UniversalHubRegistry or {Places={},Universes={}}
@@ -17,7 +17,8 @@ local config={speed=32,jump=85,flySpeed=45,espDistance=1000,espScale=1.2,teamChe
     names=true,health=true,distance=true,espColor=1,buttonScale=1,
     waypoints={},slot=1,panelX=.5,panelY=.5,menuX=.04,menuY=.5,upX=.9,upY=.32,downX=.9,downY=.44,
     clickCPS=5,clickMode=1,clickReady=false,clickPointX=.5,clickPointY=.5,
-    clickButtonX=.9,clickButtonY=.6,clickMarker=true}
+    clickButtonX=.9,clickButtonY=.6,clickMarker=true,
+    rejoinDelay=10,rejoinAttempts=3,rejoinFallback=true}
 local defaults={}
 for k,v in pairs(config) do defaults[k]=v end
 defaults.waypoints={}
@@ -26,7 +27,7 @@ local bounds={speed={0,3.402823e38},jump={10,200},flySpeed={5,150},espDistance={
     espColor={1,4},buttonScale={.8,1.5},slot={1,5},panelX={0,1},panelY={0,1},
     menuX={0,1},menuY={0,1},upX={0,1},upY={0,1},downX={0,1},downY={0,1},
     clickCPS={1,30},clickMode={1,2},clickPointX={0,1},clickPointY={0,1},
-    clickButtonX={0,1},clickButtonY={0,1}}
+    clickButtonX={0,1},clickButtonY={0,1},rejoinDelay={5,120},rejoinAttempts={1,10}}
 local state={}
 local links,owned,cleanups,logs,features,refreshers={},{},{},{},{},{}
 local dead=false
@@ -72,11 +73,11 @@ local function loadSettings(silent)
         local value=data.settings[k]
         if finite(value) and (k~="speed" or value<=limit[2]) then
             value=math.clamp(value,limit[1],limit[2])
-            if k=="slot" or k=="espColor" or k=="clickMode" then value=math.floor(value) end
+            if k=="slot" or k=="espColor" or k=="clickMode" or k=="rejoinAttempts" then value=math.floor(value) end
             config[k]=value
         end
     end
-    for _,k in ipairs({"teamCheck","names","health","distance","clickReady","clickMarker"}) do
+    for _,k in ipairs({"teamCheck","names","health","distance","clickReady","clickMarker","rejoinFallback"}) do
         if type(data.settings[k])=="boolean" then config[k]=data.settings[k] end
     end
     config.waypoints={}
@@ -118,6 +119,10 @@ local function button(value,parent,size,pos)
 end
 -- Distinct vector pictograms: no repeated generic icon or external image dependency.
 local shapes={
+    reconnect={{{.15,.4,.3,.15,.65,.15,.85,.4},{.65,.4,.85,.4,.85,.15},{.85,.6,.7,.85,.35,.85,.15,.6},{.15,.85,.15,.6,.35,.6}}},
+    clock={{{.5,.08,.8,.2,.92,.5,.8,.8,.5,.92,.2,.8,.08,.5,.2,.2,.5,.08},{.5,.22,.5,.5,.7,.62}}},
+    retries={{{.15,.2,.3,.2},{.45,.2,.85,.2},{.15,.5,.3,.5},{.45,.5,.85,.5},{.15,.8,.3,.8},{.45,.8,.85,.8}}},
+    shuffle={{{.1,.2,.3,.2,.7,.8,.9,.8},{.72,.64,.9,.8,.72,.94},{.1,.8,.3,.8,.7,.2,.9,.2},{.72,.06,.9,.2,.72,.36}}},
     clicking={{{.15,.12,.35,.82,.5,.58,.8,.48,.15,.12},{.62,.1,.62,.26},{.78,.18,.68,.3},{.9,.35,.74,.38}}},
     frequency={{{.1,.78,.25,.78,.25,.2,.4,.2,.4,.78,.55,.78,.55,.2,.7,.2,.7,.78,.9,.78}}},
     touchPoint={{{.1,.5,.9,.5},{.5,.1,.5,.9},{.25,.25,.75,.25,.75,.75,.25,.75,.25,.25}}},
@@ -278,7 +283,7 @@ local function number(page,key,name,description,iconKey,step,suffix)
         end
         if finite(value) then
             value=math.clamp(value,bounds[key][1],bounds[key][2])
-            if key=="slot" or key=="espColor" or key=="clickMode" then value=math.floor(value) end
+            if key=="slot" or key=="espColor" or key=="clickMode" or key=="rejoinAttempts" then value=math.floor(value) end
             config[key]=math.floor(value*100+.5)/100
         else notify("กรุณาใส่ตัวเลขที่ถูกต้อง") end
         refresh()
@@ -749,6 +754,97 @@ local function updateESP()
     for p in pairs(markers) do if not seen[p] then removeMarker(p) end end
 end
 track(Players.PlayerRemoving:Connect(removeMarker))
+-- Best-effort reconnect while this client and runtime are still alive.
+-- No hooks to prevent Kick and no authentication/ban bypass.
+local reconnectWatchers={}
+local reconnectPending
+local reconnectInFlight=false
+local reconnectLastMessage=""
+local reconnectPollAt=0
+local reconnectCanPoll=false
+local function clearReconnect()
+    for _,connection in ipairs(reconnectWatchers) do connection:Disconnect() end
+    reconnectWatchers={} reconnectPending=nil reconnectLastMessage="" reconnectCanPoll=false
+end
+local function observeDisconnect(message)
+    if dead or not state.autorejoin or type(message)~="string" then return end
+    if not message:find("%S") then reconnectLastMessage="" return end
+    if message==reconnectLastMessage then return end
+    reconnectLastMessage=message
+    if reconnectPending then return end
+    if features.autoclick and state.autoclick then set("autoclick",false) end
+    reconnectPending={attempts=0,nextAt=os.clock()+config.rejoinDelay}
+    notify("พบข้อความหลุด/ถูกเตะ • จะลองกลับเข้าใน "..config.rejoinDelay.." วินาที")
+end
+local function subscribeReconnect(name,callback)
+    local ok,connection=pcall(function() return gameGui[name]:Connect(callback) end)
+    if ok and connection then table.insert(reconnectWatchers,connection) return true end
+    return false
+end
+toggle("server","autorejoin","กลับเข้าอัตโนมัติ","เมื่อพบข้อความหลุด/ถูกเตะ และตัวรันยังทำงานอยู่","reconnect",function(on)
+    clearReconnect()
+    if not on then notify("ปิดกลับเข้าอัตโนมัติและยกเลิกคำขอที่ยังไม่ส่งแล้ว") return end
+    assert(not reconnectInFlight,"คำขอเดิมยังไม่จบ กรุณารอสักครู่")
+    assert(gameGui,"ตัวรันนี้อ่านสถานะการเชื่อมต่อไม่ได้")
+    subscribeReconnect("UiMessageChanged",function(kind,message)
+        local ok,name=pcall(function() return kind.Name end)
+        name=ok and name or tostring(kind)
+        if type(name)=="string" and name:lower():find("error",1,true) then
+            observeDisconnect(message)
+        end
+    end)
+    subscribeReconnect("ErrorMessageChanged",observeDisconnect)
+    local ok,message=pcall(function() return gameGui:GetErrorMessage() end)
+    reconnectCanPoll=ok and type(message)=="string"
+    assert(#reconnectWatchers>0 or reconnectCanPoll,
+        "ตัวรันไม่อนุญาตให้อ่านข้อความหลุด ไม่สามารถเปิดระบบนี้ได้")
+    reconnectPollAt=os.clock()
+    notify("เฝ้าตรวจข้อความหลุดแล้ว • แอปปิดหรือตัวรันหยุดจะกลับเองไม่ได้")
+    if reconnectCanPoll then observeDisconnect(message) end
+end)
+number("server","rejoinDelay","เวลารอก่อนกลับเข้า","วินาที เว้นช่วงเพิ่มเมื่อเชื่อมต่อไม่สำเร็จ","clock",5)
+number("server","rejoinAttempts","จำนวนครั้งที่ลองกลับเข้า","ครบแล้วปิดระบบ ต้องเปิดใหม่เอง","retries",1)
+option("server","rejoinFallback","ใช้เซิร์ฟเวอร์ใหม่เมื่อจำเป็น","ครั้งแรกลองเซิร์ฟเวอร์เดิม ครั้งถัดไปให้ Roblox เลือกใหม่","shuffle")
+table.insert(cleanups,clearReconnect)
+track(Run.Heartbeat:Connect(function()
+    if dead or not state.autorejoin then return end
+    local now=os.clock()
+    if reconnectCanPoll and now-reconnectPollAt>=1 then
+        reconnectPollAt=now
+        local ok,message=pcall(function() return gameGui:GetErrorMessage() end)
+        if ok then observeDisconnect(message)
+        elseif #reconnectWatchers==0 then
+            set("autorejoin",false)
+            notify("หยุดกลับเข้าอัตโนมัติ: ไม่สามารถอ่านสถานะการเชื่อมต่อได้")
+            return
+        end
+    end
+    local pending=reconnectPending
+    if not pending or reconnectInFlight or now<pending.nextAt then return end
+    if pending.attempts>=config.rejoinAttempts then
+        set("autorejoin",false)
+        notify("หยุดกลับเข้าอัตโนมัติหลังลองครบ "..config.rejoinAttempts.." ครั้ง")
+        return
+    end
+    pending.attempts=pending.attempts+1
+    pending.nextAt=now+math.min(120,config.rejoinDelay*2^(pending.attempts-1))
+    reconnectInFlight=true
+    local attempt=pending.attempts
+    local useNew=config.rejoinFallback and attempt>1
+    task.spawn(function()
+        if dead or not state.autorejoin or reconnectPending~=pending then reconnectInFlight=false return end
+        notify("กำลังขอกลับเข้า ครั้ง "..attempt.."/"..config.rejoinAttempts..
+            (useNew and " • ให้ Roblox เลือกเซิร์ฟเวอร์" or " • เซิร์ฟเวอร์เดิม"))
+        local ok,err=pcall(function()
+            if useNew or game.JobId=="" then Teleport:Teleport(game.PlaceId,LP)
+            else Teleport:TeleportToPlaceInstance(game.PlaceId,game.JobId,LP) end
+        end)
+        reconnectInFlight=false
+        if dead or reconnectPending~=pending then return end
+        if ok then notify("ส่งคำขอกลับเข้าแล้ว • ยังไม่ยืนยันว่าเชื่อมต่อสำเร็จ")
+        else notify("กลับเข้าไม่สำเร็จ: "..tostring(err).." • รอก่อนลองครั้งถัดไป") end
+    end)
+end))
 action("server","เข้าเซิร์ฟเวอร์เดิมใหม่","เริ่มเชื่อมต่อใหม่ อาจเสียความคืบหน้าที่ยังไม่บันทึก","rejoin","เข้าใหม่",function()
     Teleport:TeleportToPlaceInstance(game.PlaceId,game.JobId,LP)
     notify("ส่งคำขอเข้าเซิร์ฟเวอร์เดิมใหม่แล้ว")
@@ -822,7 +918,7 @@ action("settings","ข้อมูลสคริปต์และแมพ","�
         "\nรหัสไฟล์: "..(buildInfo and buildInfo.Commit or "เรียกไฟล์หลักโดยตรง")..
         "\nเวลาโหลด: "..(buildInfo and buildInfo.LoadedAt or "ไม่ได้ตรวจผ่าน Loader ล่าสุด")..
         "\nบันทึกไฟล์: "..(folderCap and "พร้อมใช้" or "หน่วยความจำชั่วคราว")..
-        "\nอัปเดต: เพิ่มออโต้คลิก ตั้งจุด ความถี่ และปุ่มลอย"
+        "\nอัปเดต: กลับเข้าอัตโนมัติเมื่อพบข้อความหลุด/ถูกเตะ"
     overlay.Visible=true
 end)
 local api={}
@@ -927,5 +1023,6 @@ if extension and type(extension.Start)=="function" then
     if not ok then notify("โมดูลแมพผิดพลาด: "..tostring(err)) end
 end
 return api
+
 
 
