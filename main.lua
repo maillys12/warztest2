@@ -8,21 +8,25 @@ local LP=assert(Players.LocalPlayer,"ต้องเรียกจากฝั�
 local env=(getgenv and getgenv()) or _G
 if env.UniversalHub and env.UniversalHub.Destroy then env.UniversalHub.Destroy() end
 if env.WarZTest and env.WarZTest.Destroy then env.WarZTest.Destroy() end
-local VERSION="3.1.4"
+local VERSION="3.2.0"
 local buildInfo=env.UniversalHubBuildInfo
 if type(buildInfo)~="table" or buildInfo.Version~=VERSION then buildInfo=nil end
 local registry=env.UniversalHubRegistry or {Places={},Universes={}}
 local extension=(registry.Places or {})[game.PlaceId] or (registry.Universes or {})[game.GameId]
 local config={speed=32,jump=85,flySpeed=45,espDistance=1000,espScale=1.2,teamCheck=true,
     names=true,health=true,distance=true,espColor=1,buttonScale=1,
-    waypoints={},slot=1,panelX=.5,panelY=.5,menuX=.04,menuY=.5,upX=.9,upY=.32,downX=.9,downY=.44}
+    waypoints={},slot=1,panelX=.5,panelY=.5,menuX=.04,menuY=.5,upX=.9,upY=.32,downX=.9,downY=.44,
+    clickCPS=5,clickMode=1,clickReady=false,clickPointX=.5,clickPointY=.5,
+    clickButtonX=.9,clickButtonY=.6,clickMarker=true}
 local defaults={}
 for k,v in pairs(config) do defaults[k]=v end
 defaults.waypoints={}
 -- Speed has no gameplay cap; retain a finite float32 representation boundary.
 local bounds={speed={0,3.402823e38},jump={10,200},flySpeed={5,150},espDistance={50,5000},espScale={.8,1.8},
     espColor={1,4},buttonScale={.8,1.5},slot={1,5},panelX={0,1},panelY={0,1},
-    menuX={0,1},menuY={0,1},upX={0,1},upY={0,1},downX={0,1},downY={0,1}}
+    menuX={0,1},menuY={0,1},upX={0,1},upY={0,1},downX={0,1},downY={0,1},
+    clickCPS={1,30},clickMode={1,2},clickPointX={0,1},clickPointY={0,1},
+    clickButtonX={0,1},clickButtonY={0,1}}
 local state={}
 local links,owned,cleanups,logs,features,refreshers={},{},{},{},{},{}
 local dead=false
@@ -68,11 +72,11 @@ local function loadSettings(silent)
         local value=data.settings[k]
         if finite(value) and (k~="speed" or value<=limit[2]) then
             value=math.clamp(value,limit[1],limit[2])
-            if k=="slot" or k=="espColor" then value=math.floor(value) end
+            if k=="slot" or k=="espColor" or k=="clickMode" then value=math.floor(value) end
             config[k]=value
         end
     end
-    for _,k in ipairs({"teamCheck","names","health","distance"}) do
+    for _,k in ipairs({"teamCheck","names","health","distance","clickReady","clickMarker"}) do
         if type(data.settings[k])=="boolean" then config[k]=data.settings[k] end
     end
     config.waypoints={}
@@ -114,6 +118,10 @@ local function button(value,parent,size,pos)
 end
 -- Distinct vector pictograms: no repeated generic icon or external image dependency.
 local shapes={
+    clicking={{{.15,.12,.35,.82,.5,.58,.8,.48,.15,.12},{.62,.1,.62,.26},{.78,.18,.68,.3},{.9,.35,.74,.38}}},
+    frequency={{{.1,.78,.25,.78,.25,.2,.4,.2,.4,.78,.55,.78,.55,.2,.7,.2,.7,.78,.9,.78}}},
+    touchPoint={{{.1,.5,.9,.5},{.5,.1,.5,.9},{.25,.25,.75,.25,.75,.75,.25,.75,.25,.25}}},
+    clickMode={{{.1,.25,.75,.25},{.55,.1,.75,.25,.55,.4},{.9,.75,.25,.75},{.45,.6,.25,.75,.45,.9}}},
     run={{{.4,.1,.52,.18},{.48,.28,.35,.52,.62,.55,.75,.82},{.35,.52,.18,.84},{.44,.3,.7,.38},{.37,.35,.15,.42}}},
     gauge={{{.12,.75,.18,.36,.5,.15,.82,.36,.88,.75},{.5,.68,.73,.36},{.25,.82,.75,.82}}},
     wing={{{.48,.8,.42,.4,.08,.16,.16,.55,.48,.8,.58,.4,.92,.16,.84,.55,.48,.8}}},
@@ -200,7 +208,7 @@ local function addPage(key,name)
     pages[key]=page tabButtons[key]=tab
     track(tab.Activated:Connect(function() selectTab(key) end))
 end
-for _,item in ipairs({{"move","เคลื่อนที่"},{"position","ตำแหน่ง"},{"visual","ผู้เล่น"},{"server","เซิร์ฟเวอร์"},{"settings","ตั้งค่า"}}) do addPage(item[1],item[2]) end
+for _,item in ipairs({{"move","เคลื่อนที่"},{"position","ตำแหน่ง"},{"visual","ผู้เล่น"},{"click","ออโต้คลิก"},{"server","เซิร์ฟเวอร์"},{"settings","ตั้งค่า"}}) do addPage(item[1],item[2]) end
 selectTab("move")
 status=text("พร้อมใช้งาน • สวิตช์ทั้งหมดเริ่มต้นเป็นปิด",panel,UDim2.new(1,-32,0,52),UDim2.new(0,16,1,-60),14)
 status.TextColor3=C.muted
@@ -224,6 +232,10 @@ local function paint(b,on)
 end
 local function set(name,value)
     local f=assert(features[name],"ไม่มีฟีเจอร์")
+    if name=="tapTeleport" and value and state.autoclick then
+        notify("ปิดออโต้คลิกก่อนใช้แตะย้ายตำแหน่ง")
+        return false
+    end
     if state[name]==value then return true end
     local before=state[name]
     state[name]=value
@@ -266,7 +278,7 @@ local function number(page,key,name,description,iconKey,step,suffix)
         end
         if finite(value) then
             value=math.clamp(value,bounds[key][1],bounds[key][2])
-            if key=="slot" or key=="espColor" then value=math.floor(value) end
+            if key=="slot" or key=="espColor" or key=="clickMode" then value=math.floor(value) end
             config[key]=math.floor(value*100+.5)/100
         else notify("กรุณาใส่ตัวเลขที่ถูกต้อง") end
         refresh()
@@ -367,6 +379,160 @@ track(Input.InputEnded:Connect(function(i) if held[i] then held[i]=nil vertical=
 track(Input.WindowFocusReleased:Connect(function() held={} vertical=0 end))
 track(gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() clampPanel() positionFloats() end))
 clampPanel() positionFloats()
+-- Auto-clicker: no game-specific remotes, and never catches up with a click burst.
+local clickButton=floating("clickButton","เริ่ม\nคลิก")
+positionFloats()
+local virtualInput
+pcall(function() virtualInput=game:GetService("VirtualInputManager") end)
+local gameGui
+pcall(function() gameGui=game:GetService("GuiService") end)
+local clickHeld={}
+local selectingPoint=false
+local waitForRelease
+local focused=true
+local lastClick=os.clock()
+local pendingRelease
+local clickCount=0
+local pointGui=own(new("ScreenGui",{Name="UniversalClickPoint",ResetOnSpawn=false,
+    IgnoreGuiInset=true,DisplayOrder=2000,Enabled=false},LP.PlayerGui))
+local capture=button("แตะจุดที่ต้องการคลิกอัตโนมัติ\nการแตะครั้งนี้ใช้ตั้งจุดเท่านั้น",pointGui,
+    UDim2.fromScale(1,1),UDim2.new())
+capture.BackgroundTransparency=.3 capture.TextSize=22
+local cancelPoint=button("ยกเลิก",pointGui,UDim2.fromOffset(100,48),UDim2.new(.5,-50,0,20))
+cancelPoint.ZIndex=2
+local markerGui=own(new("ScreenGui",{Name="UniversalClickMarker",ResetOnSpawn=false,
+    IgnoreGuiInset=true,DisplayOrder=49,Enabled=false},LP.PlayerGui))
+local marker=new("Frame",{AnchorPoint=Vector2.new(.5,.5),Size=UDim2.fromOffset(24,24),
+    BackgroundTransparency=1,Active=false},markerGui)
+round(marker,24)
+new("UIStroke",{Color=C.accent,Thickness=2},marker)
+local markerDot=new("Frame",{AnchorPoint=Vector2.new(.5,.5),Size=UDim2.fromOffset(4,4),
+    Position=UDim2.fromScale(.5,.5),BackgroundColor3=C.accent,BorderSizePixel=0,Active=false},marker)
+round(markerDot,4)
+local function releaseClick()
+    if pendingRelease and virtualInput then
+        local p=pendingRelease
+        local ok=pcall(function() virtualInput:SendMouseButtonEvent(p.X,p.Y,0,false,game,0) end)
+        if ok then pendingRelease=nil end
+    end
+end
+local function refreshClickButton()
+    clickButton.Text=config.clickMode==2 and "กดค้าง\nคลิก" or (state.autoclick and "หยุด\nคลิก" or "เริ่ม\nคลิก")
+    clickButton.BackgroundColor3=state.autoclick and C.accent or Color3.fromRGB(39,52,73)
+    clickButton.TextColor3=state.autoclick and C.bg or C.text
+end
+toggle("click","autoclick","ออโต้คลิก","ตั้งจุดก่อนเปิด แล้ว ย่อเมนู เพื่อเริ่มคลิก","clicking",function(on)
+    if on then
+        assert(config.clickReady,"กดเลือกจุดคลิกก่อนเปิดใช้งาน")
+        assert(virtualInput,"ตัวรันนี้ไม่มีระบบจำลองคลิกที่รองรับ")
+        releaseClick()
+        assert(not pendingRelease,"ตัวรันยังปล่อยปุ่มคลิกเดิมไม่ได้")
+        if features.tapTeleport and state.tapTeleport then set("tapTeleport",false) end
+        lastClick=os.clock()
+        notify("ออโต้คลิกพร้อม • ย่อเมนูเพื่อทำงาน")
+    else
+        clickHeld={} releaseClick()
+        markerGui.Enabled=false
+    end
+    refreshClickButton()
+end)
+number("click","clickCPS","ความถี่การคลิก","จำนวนครั้งต่อวินาที 1–30 ขึ้นอยู่กับเฟรมเรต","frequency",1)
+local modeButton
+modeButton=action("click","โหมดการคลิก","ต่อเนื่อง หรือ กดปุ่มลอยค้างเพื่อคลิก","clickMode","ต่อเนื่อง",function()
+    config.clickMode=config.clickMode==1 and 2 or 1
+    clickHeld={} lastClick=os.clock() refreshClickButton()
+    modeButton.Text=config.clickMode==1 and "ต่อเนื่อง" or "กดค้าง"
+end)
+table.insert(refreshers,function()
+    modeButton.Text=config.clickMode==1 and "ต่อเนื่อง" or "กดค้าง"
+    if state.autoclick and not config.clickReady then set("autoclick",false) end
+    clickHeld={} lastClick=os.clock() refreshClickButton()
+end)
+local function endPointSelection()
+    selectingPoint=false pointGui.Enabled=false panel.Visible=true menu.Visible=false
+    lastClick=os.clock()
+end
+action("click","เลือกจุดคลิก","แตะจุดบนเกม ตำแหน่งบันทึกเป็นสัดส่วนหน้าจอ","touchPoint","เลือกจุด",function()
+    selectingPoint=true clickHeld={} markerGui.Enabled=false
+    panel.Visible=false menu.Visible=false pointGui.Enabled=true
+end)
+track(cancelPoint.Activated:Connect(endPointSelection))
+track(capture.InputBegan:Connect(function(i)
+    if i.UserInputType~=Enum.UserInputType.Touch and i.UserInputType~=Enum.UserInputType.MouseButton1 then return end
+    local camera=workspace.CurrentCamera
+    if not camera or camera.ViewportSize.X<=0 or camera.ViewportSize.Y<=0 then return end
+    config.clickPointX=math.clamp(i.Position.X/camera.ViewportSize.X,0,1)
+    config.clickPointY=math.clamp(i.Position.Y/camera.ViewportSize.Y,0,1)
+    config.clickReady=true waitForRelease=i
+    endPointSelection()
+    notify(string.format("ตั้งจุดคลิกแล้ว: %.1f%% / %.1f%% • กดบันทึกเพื่อเก็บค่า",
+        config.clickPointX*100,config.clickPointY*100))
+end))
+option("click","clickMarker","แสดงจุดคลิก","วงกลมสีมิ้นต์แสดงจุดที่กำลังคลิก","touchPoint")
+action("click","จำนวนการคลิกที่ส่ง","นับการส่งอินพุตสำเร็จ ไม่ใช่ผลตอบรับของเกม","info","ดู",function()
+    notify("ส่งอินพุตคลิกแล้ว "..clickCount.." ครั้ง • ไม่ยืนยันว่าเกมรับทุกครั้ง")
+end)
+track(clickButton.Activated:Connect(function()
+    if not dragMode and config.clickMode==1 then set("autoclick",not state.autoclick) end
+end))
+track(clickButton.InputBegan:Connect(function(i)
+    if dragMode or config.clickMode~=2 then return end
+    if i.UserInputType==Enum.UserInputType.Touch or i.UserInputType==Enum.UserInputType.MouseButton1 then
+        if not state.autoclick and not set("autoclick",true) then return end
+        clickHeld[i]=true
+    end
+end))
+track(Input.InputEnded:Connect(function(i)
+    clickHeld[i]=nil
+    if waitForRelease==i then waitForRelease=nil lastClick=os.clock() end
+end))
+track(Input.WindowFocusReleased:Connect(function() focused=false clickHeld={} waitForRelease=nil releaseClick() end))
+track(Input.WindowFocused:Connect(function() focused=true lastClick=os.clock() end))
+local lastClickViewport
+track(gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+    local size=gui.AbsoluteSize
+    if lastClickViewport and lastClickViewport.X>0 and lastClickViewport.Y>0 and
+        (size.X~=lastClickViewport.X or size.Y~=lastClickViewport.Y) then
+        if state.autoclick then set("autoclick",false) end
+        if config.clickReady then config.clickReady=false notify("หน้าจอเปลี่ยนขนาด • กรุณาเลือกจุดคลิกใหม่") end
+    end
+    lastClickViewport=size
+end))
+lastClickViewport=gui.AbsoluteSize
+table.insert(cleanups,function() selectingPoint=false clickHeld={} releaseClick() end)
+track(Run.Heartbeat:Connect(function()
+    if dead then return end
+    local camera=workspace.CurrentCamera
+    local char=LP.Character
+    local hum=char and char:FindFirstChildOfClass("Humanoid")
+    local paused=not focused or selectingPoint or waitForRelease or panel.Visible or dragMode
+        or not hum or hum.Health<=0 or Input:GetFocusedTextBox()~=nil or (gameGui and gameGui.MenuIsOpen)
+    local running=state.autoclick and config.clickReady and not paused and
+        (config.clickMode==1 or next(clickHeld)~=nil)
+    markerGui.Enabled=running and config.clickMarker and camera~=nil
+    if not running or not camera then lastClick=os.clock() return end
+    local size=camera.ViewportSize
+    if size.X<=0 or size.Y<=0 then return end
+    local x=math.clamp(math.floor(size.X*config.clickPointX+.5),0,math.max(0,size.X-1))
+    local y=math.clamp(math.floor(size.Y*config.clickPointY+.5),0,math.max(0,size.Y-1))
+    marker.Position=UDim2.fromOffset(x,y)
+    for _,object in ipairs(LP.PlayerGui:GetGuiObjectsAtPosition(x,y)) do
+        if object:IsDescendantOf(gui) then lastClick=os.clock() markerGui.Enabled=false return end
+    end
+    local now=os.clock()
+    if now-lastClick<1/config.clickCPS then return end
+    lastClick=now
+    pendingRelease={X=x,Y=y}
+    local downOK,downError=pcall(function() virtualInput:SendMouseButtonEvent(x,y,0,true,game,0) end)
+    local upOK,upError=pcall(function() virtualInput:SendMouseButtonEvent(x,y,0,false,game,0) end)
+    if upOK then pendingRelease=nil end
+    if not downOK or not upOK then
+        set("autoclick",false)
+        notify("ออโต้คลิกหยุด • ตัวรันปฏิเสธอินพุต: "..tostring(downError or upError))
+        return
+    end
+    clickCount=clickCount+1
+end))
 local originals=setmetatable({},{__mode="k"})
 local collisions=setmetatable({},{__mode="k"})
 local function character()
@@ -621,12 +787,14 @@ track(Teleport.TeleportInitFailed:Connect(function(player,_,message)
 end))
 action("settings","บันทึกการตั้งค่า","บันทึกค่าปรับ จุดหมาย และตำแหน่งปุ่มแยกแมพ","disk","บันทึก",saveSettings)
 action("settings","โหลดการตั้งค่า","โหลดค่าปรับ สวิตช์ไม่เปิดเองเมื่อเริ่มสคริปต์","load","โหลด",function() loadSettings(false) refresh() clampPanel() positionFloats() end)
-number("settings","buttonScale","ขนาดปุ่มลอย","ปรับขนาดปุ่มเมนูและขึ้นลง","size",.1,"x")
-action("settings","จัดตำแหน่งปุ่มลอย","กดจัดวางแล้วลากปุ่ม กดเสร็จเมื่อจัดเรียบร้อย","layout","จัดวาง",function()
+number("settings","buttonScale","ขนาดปุ่มลอย","ปรับขนาดปุ่มเมนู ขึ้นลง และออโต้คลิก","size",.1,"x")
+local arrangeButton
+arrangeButton=action("settings","จัดตำแหน่งปุ่มลอย","กดจัดวางแล้วลากปุ่ม กดเสร็จเมื่อจัดเรียบร้อย","layout","จัดวาง",function()
     dragMode=not dragMode
     menu.Visible=dragMode or not panel.Visible
     up.Visible=dragMode or state.fly down.Visible=dragMode or state.fly
-    notify(dragMode and "ลากปุ่มเมนู ขึ้น ลง • กดจัดวางอีกครั้งเมื่อเสร็จ" or "จัดตำแหน่งเสร็จแล้ว • กดบันทึกเพื่อเก็บค่า")
+    arrangeButton.Text=dragMode and "เสร็จ" or "จัดวาง"
+    notify(dragMode and "ลากปุ่มเมนู ขึ้น ลง และออโต้คลิก • กดเสร็จเมื่อจัดเรียบร้อย" or "จัดตำแหน่งเสร็จแล้ว • กดบันทึกเพื่อเก็บค่า")
 end)
 action("settings","คืนค่าทุกฟีเจอร์","ปิดสวิตช์ทั้งหมดและคืนค่าที่แก้","reset","คืนค่า",resetFeatures)
 action("settings","ค่าเริ่มต้น","ปิดระบบและคืนค่าปรับ รวมจุดหมายในหน่วยความจำ","trash","คืนค่า",function()
@@ -654,7 +822,7 @@ action("settings","ข้อมูลสคริปต์และแมพ","�
         "\nรหัสไฟล์: "..(buildInfo and buildInfo.Commit or "เรียกไฟล์หลักโดยตรง")..
         "\nเวลาโหลด: "..(buildInfo and buildInfo.LoadedAt or "ไม่ได้ตรวจผ่าน Loader ล่าสุด")..
         "\nบันทึกไฟล์: "..(folderCap and "พร้อมใช้" or "หน่วยความจำชั่วคราว")..
-        "\nอัปเดต: ป้ายผู้เล่นพื้นเข้ม ตัวอักษรใหญ่ และแถบเลือด"
+        "\nอัปเดต: เพิ่มออโต้คลิก ตั้งจุด ความถี่ และปุ่มลอย"
     overlay.Visible=true
 end)
 local api={}
@@ -759,4 +927,5 @@ if extension and type(extension.Start)=="function" then
     if not ok then notify("โมดูลแมพผิดพลาด: "..tostring(err)) end
 end
 return api
+
 
