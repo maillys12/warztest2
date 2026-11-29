@@ -148,7 +148,8 @@ local services={Players=players,RunService=run,UserInputService=input,HttpServic
 game={PlaceId=123,GameId=456,JobId="current"}
 function game:GetService(k) return assert(services[k],k) end
 function game:HttpGet() return "servers" end
-workspace={Gravity=196.2,CurrentCamera={CFrame=CFrame.new(),ViewportSize=viewport}}
+workspace={Gravity=196.2,CurrentCamera=setmetatable({CFrame=CFrame.new()},{
+    __index=function(_,key) if key=="ViewportSize" then return viewport end end})}
 function workspace.CurrentCamera:ScreenPointToRay() return {Origin=Vector3.new(),Direction=Vector3.new(0,-1,0)} end
 function workspace:Raycast() return {Position=Vector3.new(100,4,20)} end
 RaycastParams={new=function() return {} end}
@@ -295,22 +296,61 @@ function runUniversalTests(api)
     byText("ย่อ").Activated:Fire() assert(not panel.Visible and byText("เมนู").Visible)
     byText("เมนู").Activated:Fire() assert(panel.Visible and not byText("เมนู").Visible)
     assert(not api.SetFeature("autoclick",true),"clicking enabled without target")
-    local pointCapture=byText("แตะจุดที่ต้องการคลิกอัตโนมัติ\nการแตะครั้งนี้ใช้ตั้งจุดเท่านั้น")
+    byText("ออโต้คลิก").Activated:Fire()
+    tick()
+    local targetHandle,target,markerScreen,liveStatus
+    for _,o in ipairs(objects) do
+        if not o._destroyed then
+            if o.Name=="UniversalClickTargetHandle" then targetHandle=o end
+            if o.Name=="UniversalClickTarget" then target=o end
+            if o.Name=="UniversalClickMarker" then markerScreen=o end
+            if o.Name=="UniversalClickStatus" then liveStatus=o end
+        end
+    end
+    assert(targetHandle and markerScreen.Enabled,"target invisible before starting")
     local function pick(x,y)
         rowButton("เลือกจุดคลิก").Activated:Fire()
-        local tap={UserInputType=Enum.UserInputType.Touch,Position=Vector3.new(x,y,0)}
-        pointCapture.InputBegan:Fire(tap)
+        local tap={UserInputType=Enum.UserInputType.Touch,
+            Position=Vector3.new(target.Position.X.Offset,target.Position.Y.Offset,0)}
+        targetHandle.InputBegan:Fire(tap)
+        tap.Position=Vector3.new(x,y,0)
+        input.InputChanged:Fire(tap)
         input.InputEnded:Fire(tap)
+        byText("เสร็จ").Activated:Fire()
     end
     local function clickTick() clock=clock+1 tick() end
+    local direct={UserInputType=Enum.UserInputType.Touch,Position=Vector3.new(320,180,0)}
+    targetHandle.InputBegan:Fire(direct)
+    direct.Position=Vector3.new(300,170,0)
+    input.InputChanged:Fire(direct) input.InputEnded:Fire(direct)
+    byText("เสร็จ").Activated:Fire()
+    assert(target.Position.X.Offset==300 and target.Position.Y.Offset==170,"direct target drag failed")
+    local mouseDrag={UserInputType=Enum.UserInputType.MouseButton1,Position=Vector3.new(300,170,0)}
+    targetHandle.InputBegan:Fire(mouseDrag)
+    input.InputChanged:Fire({UserInputType=Enum.UserInputType.MouseMovement,Position=Vector3.new(360,190,0)})
+    input.InputEnded:Fire(mouseDrag) byText("เสร็จ").Activated:Fire()
+    assert(target.Position.X.Offset==360 and target.Position.Y.Offset==190,"mouse target drag failed")
+    pick(-1000,9999)
+    assert(target.Position.X.Offset==0 and target.Position.Y.Offset==viewport.Y,"target drag escaped screen")
     pick(320,180)
+    rowButton("เลือกจุดคลิก").Activated:Fire()
+    local dragTouch={UserInputType=Enum.UserInputType.Touch,Position=Vector3.new(320,180,0)}
+    targetHandle.InputBegan:Fire(dragTouch)
+    input.InputChanged:Fire({UserInputType=Enum.UserInputType.Touch,Position=Vector3.new(10,10,0)})
+    assert(target.Position.X.Offset==320,"unrelated touch moved the target")
+    dragTouch.Position=Vector3.new(100,100,0) input.InputChanged:Fire(dragTouch)
+    input.InputEnded:Fire(dragTouch)
+    byText("ยกเลิก").Activated:Fire()
+    assert(target.Position.X.Offset==320 and target.Position.Y.Offset==180,"cancel did not restore target")
     assert(api.SetFeature("autoclick",true))
     assert(rowButton("แตะเพื่อย้ายตำแหน่ง").Text=="ปิด")
     assert(not api.SetFeature("tapTeleport",true))
     clickTick() assert(#virtualInput.events==0,"clicked through open panel")
+    assert(markerScreen.Enabled and liveStatus.Text:find("เมนูเปิด",1,true),"pause reason or target hidden")
     byText("ย่อ").Activated:Fire()
     clickTick()
     assert(#virtualInput.events==2)
+    assert(not targetHandle.Visible,"interactive target intercepted a simulated click")
     assert(virtualInput.events[1].down and not virtualInput.events[2].down)
     assert(virtualInput.events[1].x==320 and virtualInput.events[1].y==180)
     run.Heartbeat:Fire() assert(#virtualInput.events==2,"click burst")
@@ -399,7 +439,7 @@ function runUniversalTests(api)
     print("PASS: movement toggles, jump modes, flight/hover exclusivity, air platform, noclip restore")
     print("PASS: waypoint roundtrip, touch teleport, settings bounds/load/bad JSON, ESP cleanup")
     print("PASS: rejoin/hop requests, respawn, tabs/layout at five viewports, minimize/unload")
-    print("PASS: autoclick target, rate cap, press/release, saved point, hold mode, menu/text/focus pause, input error, resize and cleanup")
+    print("PASS: visible draggable click target, touch filtering, confirm/cancel, pause status, rate cap, saved point, hold mode, input errors and cleanup")
     print("PASS: auto-rejoin delay/dedupe, warning filter, same/new server, bounded failures, polling, permissions, cancellation and unload")
 end
 
